@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#f7f7f5"/>
+  <text x="56" y="64" font-family="Inter, system-ui, sans-serif" font-size="22" font-weight="600" fill="#111318">ZeroTrust Twin — Component Library (Penpot v2)</text>
+  <text x="56" y="88" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#6b7280">Architectural Porcelain Light Theme · Primitive &amp; Semantic Tokens · Zero Jargon</text>
+
+  <!-- Buttons Row -->
+  <text x="56" y="138" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">BUTTONS</text>
+  <rect x="56" y="156" width="176" height="40" rx="9" fill="#111318"/>
+  <text x="144" y="181" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#ffffff">Run security checks</text>
+  <rect x="248" y="156" width="84" height="40" rx="9" fill="#ffffff" stroke="#d4d6dc"/>
+  <text x="290" y="181" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#3f444e">Reset</text>
+  <rect x="348" y="156" width="124" height="40" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="410" y="181" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#1d4ed8">Inspect fix</text>
+  <rect x="488" y="156" width="124" height="40" rx="9" fill="#ecece8"/>
+  <text x="550" y="181" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#9ca3af">Checking…</text>
+
+  <!-- Status Pills -->
+  <text x="56" y="246" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">STATUS INDICATORS</text>
+  <rect x="56" y="264" width="96" height="28" rx="14" fill="#ecfdf5"/>
+  <circle cx="72" cy="278" r="3.5" fill="#059669"/>
+  <text x="84" y="282" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#059669">Protected</text>
+  <rect x="166" y="264" width="90" height="28" rx="14" fill="#fef2f2"/>
+  <circle cx="182" cy="278" r="3.5" fill="#dc2626"/>
+  <text x="194" y="282" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#dc2626">Exposed</text>
+  <rect x="270" y="264" width="98" height="28" rx="14" fill="#fffbeb"/>
+  <circle cx="286" cy="278" r="3.5" fill="#d97706"/>
+  <text x="298" y="282" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#d97706">Checking</text>
+  <rect x="382" y="264" width="96" height="28" rx="14" fill="#f0f0ed"/>
+  <circle cx="398" cy="278" r="3.5" fill="#9ca3af"/>
+  <text x="410" y="282" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#6b7280">Untested</text>
+
+  <!-- Segmented Nav -->
+  <text x="56" y="344" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">SEGMENTED NAVIGATION</text>
+  <rect x="56" y="362" width="290" height="40" rx="10" fill="#ecece8"/>
+  <rect x="60" y="366" width="92" height="32" rx="8" fill="#ffffff"/>
+  <text x="106" y="387" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#111318">Overview</text>
+  <text x="200" y="387" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#6b7280">Flow map</text>
+  <text x="294" y="387" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#6b7280">History</text>
+
+  <!-- Check Row Card -->
+  <text x="56" y="454" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">SECURITY CHECK ROW (MASTER LIST)</text>
+  <rect x="56" y="472" width="480" height="78" rx="12" fill="#ffffff" stroke="#111318" stroke-width="1.2"/>
+  <text x="76" y="502" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#111318">Unauthorized admin upgrade</text>
+  <text x="76" y="524" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">Editing a profile grants administrator access to the vault.</text>
+  <rect x="436" y="497" width="80" height="26" rx="13" fill="#ecfdf5"/>
+  <circle cx="452" cy="510" r="3" fill="#059669"/>
+  <text x="462" y="514" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#059669">Fixed</text>
+
+  <!-- Metric Tile -->
+  <text x="640" y="138" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">METRIC &amp; PROGRESS CARD</text>
+  <rect x="640" y="156" width="500" height="136" rx="16" fill="#ffffff" stroke="#ecece8"/>
+  <text x="672" y="192" font-family="Inter, sans-serif" font-size="13" fill="#6b7280">Overall risk score</text>
+  <text x="672" y="236" font-family="Inter, sans-serif" font-size="40" font-weight="600" fill="#059669">0.0</text>
+  <text x="752" y="236" font-family="Inter, sans-serif" font-size="14" fill="#6b7280">6 of 6 checks verified</text>
+  <rect x="672" y="258" width="436" height="8" rx="4" fill="#ecece8"/>
+  <rect x="672" y="258" width="436" height="8" rx="4" fill="#059669"/>
+
+  <!-- Inspector Code Diff Block -->
+  <text x="640" y="344" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">CODE CHANGE INSPECTOR</text>
+  <rect x="640" y="362" width="500" height="188" rx="16" fill="#ffffff" stroke="#ecece8"/>
+  <text x="668" y="394" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#111318">Applied code change</text>
+  <rect x="668" y="410" width="444" height="114" rx="10" fill="#f7f7f5" stroke="#ecece8"/>
+  <text x="684" y="438" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#6b7280">@@ patchCurrentUser @@</text>
+  <text x="684" y="462" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#dc2626">- Object.assign(currentUser, body);</text>
+  <text x="684" y="486" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#059669">+ if (typeof body.name === 'string') {</text>
+  <text x="684" y="508" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#059669">+   currentUser.name = body.name.trim(); }</text>
+
+  <!-- Palette Swatches -->
+  <text x="56" y="608" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#6b7280">COLOR TOKENS</text>
+  <rect x="56" y="624" width="120" height="52" rx="10" fill="#f7f7f5" stroke="#d4d6dc"/>
+  <text x="68" y="664" font-family="Inter, sans-serif" font-size="11" fill="#3f444e">Paper #F7F7F5</text>
+  <rect x="192" y="624" width="120" height="52" rx="10" fill="#ffffff" stroke="#d4d6dc"/>
+  <text x="204" y="664" font-family="Inter, sans-serif" font-size="11" fill="#3f444e">Surface #FFFFFF</text>
+  <rect x="328" y="624" width="120" height="52" rx="10" fill="#111318"/>
+  <text x="340" y="664" font-family="Inter, sans-serif" font-size="11" fill="#ffffff">Ink #111318</text>
+  <rect x="464" y="624" width="120" height="52" rx="10" fill="#1d4ed8"/>
+  <text x="476" y="664" font-family="Inter, sans-serif" font-size="11" fill="#ffffff">Accent #1D4ED8</text>
+  <rect x="600" y="624" width="120" height="52" rx="10" fill="#059669"/>
+  <text x="612" y="664" font-family="Inter, sans-serif" font-size="11" fill="#ffffff">OK #059669</text>
+  <rect x="736" y="624" width="120" height="52" rx="10" fill="#dc2626"/>
+  <text x="748" y="664" font-family="Inter, sans-serif" font-size="11" fill="#ffffff">Alert #DC2626</text>
+</svg>

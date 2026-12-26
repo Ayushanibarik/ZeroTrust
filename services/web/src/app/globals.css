@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+/* Direct mirror of design-system/penpot/tokens.json (Dark Obsidian Theme) */
+:root {
+  --p-canvas: #09090b;
+  --p-surface: #0f0f12;
+  --p-elevated: #16161a;
+  --p-subtle: #1b1b20;
+  --p-ink-50: #fafafa;
+  --p-ink-300: #d4d4d8;
+  --p-ink-400: #a1a1aa;
+  --p-ink-500: #71717a;
+  --p-border: rgba(255, 255, 255, 0.08);
+  --p-border-strong: rgba(255, 255, 255, 0.16);
+  --p-ok: #34d399;
+  --p-ok-soft: rgba(52, 211, 153, 0.12);
+  --p-warn: #fbbf24;
+  --p-warn-soft: rgba(251, 191, 36, 0.12);
+  --p-alert: #f87171;
+  --p-alert-soft: rgba(248, 113, 113, 0.12);
+
+  /* Semantic tokens strictly by role */
+  --bg-canvas: var(--p-canvas);
+  --bg-surface: var(--p-surface);
+  --bg-subtle: var(--p-subtle);
+  --bg-elevated: var(--p-elevated);
+  --border-hairline: var(--p-border);
+  --border-control: var(--p-border-strong);
+  --text-primary: var(--p-ink-50);
+  --text-secondary: var(--p-ink-300);
+  --text-muted: var(--p-ink-500);
+  --status-ok: var(--p-ok);
+  --status-ok-soft: var(--p-ok-soft);
+  --status-warn: var(--p-warn);
+  --status-warn-soft: var(--p-warn-soft);
+  --status-alert: var(--p-alert);
+  --status-alert-soft: var(--p-alert-soft);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+.tabular { font-variant-numeric: tabular-nums; }
+.code { font-family: var(--font-mono), ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--text-primary);
+  color: var(--bg-canvas);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 140ms ease;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.88; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.btn-outline:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--border-control);
+  color: var(--text-primary);
+}
+.btn-outline:disabled { opacity: 0.4; cursor: not-allowed; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

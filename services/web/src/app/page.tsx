@@ -1,0 +1,458 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Check } from "lucide-react";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4100";
+const WS_BASE = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:4100";
+
+interface Finding {
+  id: string;
+  symbol: string;
+  endpoint: string;
+  nodeId: string;
+  patchDiff: string;
+  status: "idle" | "proven" | "blocked_verified";
+  redEvidence?: { exploited: boolean; httpStatus: number; requestPreview: string; responseSnippet: string };
+  blueVerification?: { replayBlocked: boolean; regressionOk: boolean; regressionDetail: string };
+}
+
+interface GraphNode {
+  id: string;
+  label: string;
+  kind: "entry" | "route" | "data";
+  x: number;
+  y: number;
+  status: "idle" | "compromised" | "hardened";
+  vulnId?: string;
+}
+
+interface GraphEdge { from: string; to: string; active: boolean; }
+interface BattleEvent { seq: number; team: "system" | "red" | "blue"; summary: string; eventHash: string; ts: string; }
+interface Snapshot {
+  duelRunning: boolean;
+  maxCvss: number;
+  findings: Finding[];
+  graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  ledger: BattleEvent[];
+  chainValid: boolean;
+  stats: { total: number; proven: number; hardened: number };
+}
+
+const PLAIN: Record<string, { title: string; desc: string; defaultInput: string; readOnlyHint?: string }> = {
+  "ZT-001": { title: "Cross-account invoice access", desc: "One customer can open another customer's private invoice.", defaultInput: "inv-1001" },
+  "ZT-002": { title: "Search filter bypass", desc: "A crafted search query returns other customers' payments.", defaultInput: "' OR 1=1 --" },
+  "ZT-003": { title: "Duplicate refund balance drain", desc: "Simultaneous refund requests withdraw more than the balance.", defaultInput: "", readOnlyHint: "Sends 8 simultaneous $50 refund requests against a $100 balance." },
+  "ZT-004": { title: "Unauthorized admin upgrade", desc: "Editing a user profile grants administrator access to the vault.", defaultInput: '{"role":"admin","name":"Bob"}' },
+  "ZT-005": { title: "Unescaped receipt content", desc: "A receipt note renders raw markup instead of plain text.", defaultInput: "<script>alert('xss')</script>" },
+  "ZT-006": { title: "Restricted file download", desc: "A modified filename reads private files outside the export folder.", defaultInput: "../../etc/secrets.env" },
+};
+
+function cleanText(s: string): string {
+  return s.replace(/ZT-00(\d)/g, (_, n: string) => PLAIN[`ZT-00${n}`]?.title ?? `Check ${n}`);
+}
+
+function prettyJson(raw: string): string {
+  const t = raw.trim();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return raw; }
+  }
+  return raw;
+}
+
+function formatOutcome(id: string, exposed: boolean, status: number, raw: string) {
+  if (id === "ZT-003") {
+    const m = /count=(\d+)\/8\s*\|\s*Bob final balance=\$(-?\d+)/i.exec(raw);
+    if (m) {
+      const ok = Number(m[1]);
+      const bal = Number(m[2]);
+      return exposed
+        ? { label: "Issue reproduced", detail: `${ok} of 8 refunds went through — balance dropped to $${bal}.` }
+        : { label: "Protected", detail: `${8 - ok} of 8 duplicate refunds were blocked — balance stayed $${bal}.` };
+    }
+  }
+  return { label: exposed ? `Issue reproduced (${status})` : `Request blocked (${status})`, detail: prettyJson(raw) };
+}
+
+function StatusPill({ status }: { status: Finding["status"] }) {
+  const cfg =
+    status === "blocked_verified"
+      ? { label: "Fixed", fg: "var(--status-ok)", bg: "var(--status-ok-soft)" }
+      : status === "proven"
+        ? { label: "Exposed", fg: "var(--status-alert)", bg: "var(--status-alert-soft)" }
+        : { label: "Untested", fg: "var(--text-muted)", bg: "var(--bg-subtle)" };
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
+      style={{ color: cfg.fg, background: cfg.bg }}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.fg }} />
+      {cfg.label}
+    </span>
+  );
+}
+
+function FlowMap({ nodes, edges, selectedId, onSelect }: { nodes: GraphNode[]; edges: GraphEdge[]; selectedId: string; onSelect: (id: string) => void }) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const boxW = 144;
+  const hw = boxW / 2;
+  return (
+    <svg viewBox="0 0 640 390" className="h-auto w-full aspect-[640/390]" aria-label="Application request flow">
+      {edges.map((e, i) => {
+        const a = byId.get(e.from);
+        const b = byId.get(e.to);
+        if (!a || !b) return null;
+        const x1 = a.x + (a.kind === "entry" ? 50 : hw);
+        const x2 = b.x - hw;
+        const stroke = e.active ? "var(--status-alert)" : b.status === "hardened" ? "var(--status-ok)" : "rgba(255,255,255,0.12)";
+        return (
+          <path
+            key={i}
+            d={`M ${x1} ${a.y} C ${(x1 + x2) / 2} ${a.y}, ${(x1 + x2) / 2} ${b.y}, ${x2} ${b.y}`}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={e.active ? 2 : 1.15}
+            opacity={e.active ? 0.85 : b.status === "hardened" ? 0.55 : 0.9}
+          />
+        );
+      })}
+      {nodes.map((n) => {
+        const isSel = n.vulnId === selectedId;
+        const w = n.kind === "entry" ? 100 : boxW;
+        const half = w / 2;
+        const dot = n.status === "compromised" ? "var(--status-alert)" : n.status === "hardened" ? "var(--status-ok)" : "rgba(255,255,255,0.28)";
+        const stroke = isSel ? "rgba(255,255,255,0.48)" : n.status === "compromised" ? "rgba(248,113,113,0.48)" : n.status === "hardened" ? "rgba(52,211,153,0.36)" : "rgba(255,255,255,0.1)";
+        return (
+          <g key={n.id} style={{ cursor: n.vulnId ? "pointer" : "default" }} onClick={() => n.vulnId && onSelect(n.vulnId)}>
+            <rect x={n.x - half} y={n.y - 18} width={w} height={36} rx={10} fill={isSel ? "#1f1f26" : "#121216"} stroke={stroke} strokeWidth={isSel ? 1.4 : 1} />
+            {n.kind !== "entry" && <circle cx={n.x - half + 15} cy={n.y} r={3.2} fill={dot} />}
+            <text x={n.kind === "entry" ? n.x : n.x - half + 27} y={n.y + 4} textAnchor={n.kind === "entry" ? "middle" : "start"} fill="var(--text-primary)" fontSize="12" fontWeight="500" fontFamily="var(--font-sans), sans-serif">
+              {n.label}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export default function HomePage() {
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [tab, setTab] = useState<"overview" | "flow" | "history">("overview");
+  const [selectedId, setSelectedId] = useState<string>("ZT-004");
+  const [input, setInput] = useState<string>(PLAIN["ZT-004"].defaultInput);
+  const [result, setResult] = useState<{ exposed: boolean; label: string; detail: string } | null>(null);
+  const [filter, setFilter] = useState<"all" | "issues" | "fixes">("all");
+  const inspectorRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/state`).then((r) => r.json()).then((d: Snapshot) => setSnap(d)).catch(() => {});
+    const ws = new WebSocket(`${WS_BASE}/ws/duel`);
+    ws.onmessage = (ev) => {
+      try {
+        const m = JSON.parse(String(ev.data)) as { type: string; snapshot?: Snapshot };
+        if (m.type === "snapshot" && m.snapshot) setSnap(m.snapshot);
+      } catch {
+        // ignore invalid message
+      }
+    };
+    return () => ws.close();
+  }, []);
+
+  const selectCheck = (id: string, scrollMobile = false) => {
+    setSelectedId(id);
+    setInput(PLAIN[id]?.defaultInput ?? "");
+    setResult(null);
+    if (scrollMobile && typeof window !== "undefined" && window.innerWidth < 1024) {
+      setTimeout(() => inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+    }
+  };
+
+  const runChecks = async () => {
+    setResult(null);
+    await fetch(`${API_BASE}/api/duel/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  };
+
+  const resetAll = async () => {
+    setResult(null);
+    await fetch(`${API_BASE}/api/reset`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  };
+
+  const fireSample = async () => {
+    const r = await fetch(`${API_BASE}/api/red/fire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: selectedId, payload: input }),
+    });
+    const d = (await r.json()) as { result?: { exploited: boolean; httpStatus: number; responseSnippet: string }; snapshot?: Snapshot };
+    if (d.snapshot) setSnap(d.snapshot);
+    if (d.result) setResult({ exposed: d.result.exploited, ...formatOutcome(selectedId, d.result.exploited, d.result.httpStatus, d.result.responseSnippet) });
+  };
+
+  const findings = snap?.findings ?? [];
+  const selected = findings.find((f) => f.id === selectedId) ?? findings[0];
+  const copy = PLAIN[selectedId];
+  const pct = snap && snap.stats.total > 0 ? Math.round((snap.stats.hardened / snap.stats.total) * 100) : 0;
+  const allFixed = pct === 100;
+  const filtered = (snap?.ledger ?? []).filter((e) => (filter === "issues" ? e.team === "red" : filter === "fixes" ? e.team === "blue" : true));
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-10 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 md:px-8">
+          <div className="flex items-center gap-3">
+            <span className="text-[15px] font-semibold tracking-[-0.02em]">ZeroTrust Twin</span>
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+              style={{
+                background: snap?.duelRunning ? "var(--status-warn-soft)" : allFixed ? "var(--status-ok-soft)" : "var(--status-alert-soft)",
+                color: snap?.duelRunning ? "var(--status-warn)" : allFixed ? "var(--status-ok)" : "var(--status-alert)",
+              }}
+            >
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: snap?.duelRunning ? "var(--status-warn)" : allFixed ? "var(--status-ok)" : "var(--status-alert)" }} />
+              {snap?.duelRunning ? "Checking" : allFixed ? "Protected" : "Needs attention"}
+            </span>
+          </div>
+
+          <nav className="order-3 flex w-full justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 sm:order-2 sm:w-auto" aria-label="Workspace views">
+            {([["overview", "Overview"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                className="flex-1 rounded-lg px-4 py-1.5 text-[13px] font-medium transition-all sm:flex-none"
+                style={{
+                  background: tab === id ? "var(--bg-subtle)" : "transparent",
+                  color: tab === id ? "var(--text-primary)" : "var(--text-muted)",
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="order-2 flex items-center gap-2 sm:order-3">
+            <button disabled={snap?.duelRunning} onClick={() => void resetAll()} className="btn-outline">Reset</button>
+            <button disabled={snap?.duelRunning} onClick={() => void runChecks()} className="btn-primary">
+              {snap?.duelRunning ? "Checking…" : "Run security checks"}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-5 py-7 md:px-8">
+        {/* Hero risk score & verification progress card */}
+        <section className="card mb-7 grid grid-cols-1 gap-6 p-6 md:grid-cols-12 md:items-center">
+          <div className="md:col-span-7">
+            <div className="text-[12.5px] font-medium text-[var(--text-muted)]">Overall risk score</div>
+            <div className="mt-1 flex flex-wrap items-baseline gap-3">
+              <span
+                className="tabular text-[40px] font-semibold leading-none tracking-[-0.03em]"
+                style={{ color: allFixed ? "var(--status-ok)" : (snap?.maxCvss ?? 0) >= 8 ? "var(--status-alert)" : "var(--text-primary)" }}
+              >
+                {snap ? snap.maxCvss.toFixed(1) : "—"}
+              </span>
+              <span className="text-[14px] text-[var(--text-muted)]">
+                {snap?.stats.hardened ?? 0} of {snap?.stats.total ?? 6} checks verified
+              </span>
+            </div>
+            <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{ width: `${pct}%`, background: allFixed ? "var(--status-ok)" : "var(--text-primary)" }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-6 border-t border-[var(--border-hairline)] pt-5 md:col-span-5 md:border-t-0 md:border-l md:pt-0 md:pl-8">
+            <div>
+              <div className="text-[12.5px] text-[var(--text-muted)]">Open issues</div>
+              <div className="tabular mt-1 text-[28px] font-semibold leading-none tracking-[-0.02em]">{snap?.stats.proven ?? 0}</div>
+            </div>
+            <div>
+              <div className="text-[12.5px] text-[var(--text-muted)]">Integrity</div>
+              <div className="mt-1 text-[18px] font-semibold leading-8">{snap ? (snap.chainValid ? "Verified" : "Check needed") : "—"}</div>
+            </div>
+          </div>
+        </section>
+
+        {/* OVERVIEW: Master-Detail with flattened hairline Inspector + Flow shortcut */}
+        {tab === "overview" && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <section className="space-y-2.5 lg:col-span-5">
+              <div className="mb-1 flex items-center justify-between px-1">
+                <h2 className="text-[13px] font-semibold text-[var(--text-secondary)]">Security checks</h2>
+                <button
+                  onClick={() => setTab("flow")}
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  View flow map <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {findings.map((f) => {
+                const isSel = f.id === selectedId;
+                return (
+                  <button
+                    key={f.id}
+                    onClick={() => selectCheck(f.id, true)}
+                    className="flex w-full items-start justify-between gap-3 rounded-xl border p-4 text-left transition-all"
+                    style={{
+                      borderColor: isSel ? "rgba(255,255,255,0.28)" : "var(--border-hairline)",
+                      background: isSel ? "var(--bg-elevated)" : "var(--bg-surface)",
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-[var(--text-primary)]">{PLAIN[f.id]?.title ?? f.id}</div>
+                      <p className="mt-0.5 text-[12.5px] leading-snug text-[var(--text-muted)]">{PLAIN[f.id]?.desc}</p>
+                    </div>
+                    <StatusPill status={f.status} />
+                  </button>
+                );
+              })}
+            </section>
+
+            {/* Flattened Live Inspector: hairlines divide sections (no box-inside-box clutter) */}
+            <section ref={inspectorRef} className="scroll-mt-24 lg:col-span-7">
+              <div className="mb-3.5 px-1">
+                <h2 className="text-[13px] font-semibold text-[var(--text-secondary)]">Live inspector</h2>
+              </div>
+              {selected && (
+                <div className="card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  <div className="p-6">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-[20px] font-semibold tracking-[-0.02em]">{copy?.title ?? selected.id}</h3>
+                        <p className="mt-1 text-[14px] text-[var(--text-muted)]">{copy?.desc}</p>
+                      </div>
+                      <StatusPill status={selected.status} />
+                    </div>
+                    {selected.blueVerification && (
+                      <div className="mt-4 flex flex-wrap gap-4 text-[13px] font-medium text-[var(--status-ok)]">
+                        <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4" /> Attack blocked on retry</span>
+                        <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4" /> Normal usage unaffected</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Flat Sample Tester section */}
+                  <div className="p-6">
+                    <div className="mb-2.5 text-[12.5px] font-semibold text-[var(--text-secondary)]">Try a sample request</div>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      {copy?.readOnlyHint ? (
+                        <div className="flex min-h-[38px] flex-1 items-center rounded-lg bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-muted)]">
+                          {copy.readOnlyHint}
+                        </div>
+                      ) : (
+                        <input
+                          value={input}
+                          disabled={snap?.duelRunning}
+                          onChange={(e) => setInput(e.target.value)}
+                          aria-label="Sample input"
+                          className="code h-[38px] min-h-[38px] flex-1 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-white/40 disabled:opacity-45"
+                        />
+                      )}
+                      <button disabled={snap?.duelRunning} onClick={() => void fireSample()} className="btn-primary h-[38px] shrink-0">
+                        Test
+                      </button>
+                    </div>
+                    {result && (
+                      <div className="mt-3 flex items-start gap-2.5 text-[12.5px]">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: result.exposed ? "var(--status-alert)" : "var(--status-ok)" }} />
+                        <div className="min-w-0">
+                          <div className="font-semibold" style={{ color: result.exposed ? "var(--status-alert)" : "var(--status-ok)" }}>{result.label}</div>
+                          <pre className="code mt-1 whitespace-pre-wrap break-words text-[11.5px] text-[var(--text-secondary)]">{result.detail}</pre>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Flat Before the Fix section */}
+                  {selected.redEvidence && (
+                    <div className="p-6">
+                      <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Before the fix</div>
+                      <div className="code rounded-lg bg-[var(--bg-canvas)] p-3.5 text-[12px] leading-relaxed">
+                        <div className="whitespace-pre-wrap break-words text-[var(--text-primary)]">{selected.redEvidence.requestPreview}</div>
+                        <pre className="mt-2 whitespace-pre-wrap break-words text-[var(--text-muted)]">{prettyJson(selected.redEvidence.responseSnippet)}</pre>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Flat Applied Code Change section */}
+                  <div className="p-6">
+                    <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Applied code change</div>
+                    <pre className="code overflow-x-auto rounded-lg bg-[var(--bg-canvas)] p-3.5 text-[12px] leading-relaxed">
+                      {selected.patchDiff.split("\n").map((line, i) => {
+                        const meta = line.startsWith("---") || line.startsWith("+++") || line.startsWith("@@");
+                        const color = meta ? "var(--text-muted)" : line.startsWith("+") ? "var(--status-ok)" : line.startsWith("-") ? "var(--status-alert)" : "var(--text-secondary)";
+                        return <div key={i} style={{ color }}>{line}</div>;
+                      })}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* FLOW MAP */}
+        {tab === "flow" && snap && (
+          <section className="card p-6">
+            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-[16px] font-semibold">Application request flow</h2>
+              <span className="text-[12.5px] text-[var(--text-muted)]">Click any service to open it in the inspector</span>
+            </div>
+            <FlowMap
+              nodes={snap.graph.nodes}
+              edges={snap.graph.edges}
+              selectedId={selectedId}
+              onSelect={(id) => {
+                selectCheck(id, false);
+                setTab("overview");
+              }}
+            />
+          </section>
+        )}
+
+        {/* HISTORY */}
+        {tab === "history" && (
+          <section className="card p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[16px] font-semibold">Activity log</h2>
+                <p className="text-[12.5px] text-[var(--text-muted)]">{filtered.length} recorded events</p>
+              </div>
+              <div className="flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
+                {([["all", "All"], ["issues", "Issues"], ["fixes", "Fixes"]] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    onClick={() => setFilter(id)}
+                    className="rounded-lg px-3 py-1 text-[12px] font-medium"
+                    style={{
+                      background: filter === id ? "var(--bg-subtle)" : "transparent",
+                      color: filter === id ? "var(--text-primary)" : "var(--text-muted)",
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {filtered.map((ev) => (
+                <div key={ev.seq} className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-[13.5px]">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: ev.team === "red" ? "var(--status-alert)" : ev.team === "blue" ? "var(--status-ok)" : "#9ca3af" }} />
+                    <span>{cleanText(ev.summary)}</span>
+                  </div>
+                  <div className="tabular flex items-center gap-3 text-[12px] text-[var(--text-muted)]">
+                    <span>{new Date(ev.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+                    <span className="code text-[11px]" title={`Verification ID: ${ev.eventHash}`}>{ev.eventHash.slice(0, 8)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

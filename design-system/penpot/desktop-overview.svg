@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900">
+  <rect width="1440" height="900" fill="#f7f7f5"/>
+  <!-- Top bar -->
+  <rect width="1440" height="68" fill="#ffffff"/>
+  <line x1="0" y1="68" x2="1440" y2="68" stroke="#ecece8"/>
+  <text x="80" y="40" font-family="Inter, sans-serif" font-size="16" font-weight="600" fill="#111318">ZeroTrust Twin</text>
+  <rect x="575" y="16" width="290" height="36" rx="10" fill="#f0f0ed"/>
+  <rect x="579" y="20" width="94" height="28" rx="8" fill="#ffffff"/>
+  <text x="626" y="39" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#111318">Overview</text>
+  <text x="720" y="39" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#6b7280">Flow map</text>
+  <text x="814" y="39" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#6b7280">History</text>
+  <rect x="1116" y="16" width="70" height="36" rx="9" fill="#ffffff" stroke="#d4d6dc"/>
+  <text x="1151" y="39" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#3f444e">Reset</text>
+  <rect x="1196" y="16" width="164" height="36" rx="9" fill="#111318"/>
+  <text x="1278" y="39" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#ffffff">Run security checks</text>
+
+  <!-- Summary Strip -->
+  <rect x="80" y="96" width="1280" height="112" rx="16" fill="#ffffff" stroke="#ecece8"/>
+  <text x="112" y="130" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">Overall risk score</text>
+  <text x="112" y="172" font-family="Inter, sans-serif" font-size="38" font-weight="600" fill="#059669">0.0</text>
+  <text x="200" y="172" font-family="Inter, sans-serif" font-size="14" fill="#6b7280">Protected · 6 of 6 verified</text>
+  <rect x="112" y="186" width="600" height="6" rx="3" fill="#ecece8"/>
+  <rect x="112" y="186" width="600" height="6" rx="3" fill="#059669"/>
+  <text x="900" y="130" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">Open issues</text>
+  <text x="900" y="172" font-family="Inter, sans-serif" font-size="32" font-weight="600" fill="#111318">0</text>
+  <text x="1080" y="130" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">Integrity</text>
+  <text x="1080" y="172" font-family="Inter, sans-serif" font-size="22" font-weight="600" fill="#111318">Verified</text>
+
+  <!-- Master-Detail Left List -->
+  <text x="80" y="248" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#3f444e">Security checks</text>
+  <rect x="80" y="264" width="520" height="82" rx="12" fill="#ffffff" stroke="#ecece8"/>
+  <text x="102" y="296" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#111318">Cross-account invoice access</text>
+  <text x="102" y="318" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">One customer can open another customer's invoice.</text>
+  <rect x="504" y="292" width="76" height="24" rx="12" fill="#ecfdf5"/>
+  <text x="542" y="308" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#059669">Fixed</text>
+
+  <rect x="80" y="358" width="520" height="82" rx="12" fill="#ffffff" stroke="#111318" stroke-width="1.3"/>
+  <text x="102" y="390" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#111318">Unauthorized admin upgrade</text>
+  <text x="102" y="412" font-family="Inter, sans-serif" font-size="12.5" fill="#6b7280">Editing a profile grants administrator access.</text>
+  <rect x="504" y="386" width="76" height="24" rx="12" fill="#ecfdf5"/>
+  <text x="542" y="402" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#059669">Fixed</text>
+
+  <!-- Master-Detail Right Inspector -->
+  <text x="632" y="248" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#3f444e">Live inspector</text>
+  <rect x="632" y="264" width="728" height="580" rx="16" fill="#ffffff" stroke="#ecece8"/>
+  <text x="668" y="310" font-family="Inter, sans-serif" font-size="22" font-weight="600" fill="#111318">Unauthorized admin upgrade</text>
+  <text x="668" y="336" font-family="Inter, sans-serif" font-size="14" fill="#6b7280">Editing a profile grants administrator access to the vault.</text>
+  <rect x="668" y="366" width="656" height="128" rx="12" fill="#f7f7f5" stroke="#ecece8"/>
+  <text x="692" y="396" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#3f444e">Try a sample request</text>
+  <rect x="692" y="414" width="510" height="40" rx="8" fill="#ffffff" stroke="#d4d6dc"/>
+  <text x="708" y="439" font-family="JetBrains Mono, monospace" font-size="12.5" fill="#111318">{"role":"admin","name":"Bob"}</text>
+  <rect x="1214" y="414" width="86" height="40" rx="8" fill="#1d4ed8"/>
+  <text x="1257" y="439" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="500" fill="#ffffff">Test</text>
+  <rect x="668" y="520" width="656" height="288" rx="12" fill="#f7f7f5" stroke="#ecece8"/>
+  <text x="692" y="554" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#3f444e">Applied code change</text>
+  <text x="692" y="592" font-family="JetBrains Mono, monospace" font-size="12" fill="#dc2626">- Object.assign(currentUser, body);</text>
+  <text x="692" y="618" font-family="JetBrains Mono, monospace" font-size="12" fill="#059669">+ if (typeof body.name === 'string') {</text>
+  <text x="692" y="644" font-family="JetBrains Mono, monospace" font-size="12" fill="#059669">+   currentUser.name = body.name.trim().slice(0, 80);</text>
+  <text x="692" y="670" font-family="JetBrains Mono, monospace" font-size="12" fill="#059669">+ }</text>
+</svg>
