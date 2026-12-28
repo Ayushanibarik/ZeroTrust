@@ -8,7 +8,7 @@ import { buildAttackGraph, chainHash, VULN_CATALOG } from "./catalog.js";
 import { createScanStore } from "./db.js";
 import { exportScanToMarkdown, exportScanToSarif } from "./exporter.js";
 import { runDynamicTargetScan } from "./fuzzer.js";
-import { createGitHubPullRequest, previewAndVerifyPatch } from "./patcher.js";
+import { autoRemediateAndOpenPr, createGitHubPullRequest, previewAndVerifyPatch, type AutoPrResult } from "./patcher.js";
 import { generateExecutivePdf, generateScanPdf } from "./pdf-report.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "./scanner.js";
 
@@ -165,14 +165,29 @@ export async function buildDuelServer() {
   app.get("/api/state", async () => snapshot());
 
   // Industry-grade Multi-Target Scanning (GitHub/Local Repo + OSV.dev CVEs + OpenAPI)
+  // Automatically generates verified patches and opens a PR for GitHub repository scans when GITHUB_TOKEN has push access.
   app.post("/api/scans/repo", async (req, reply) => {
-    const parsed = z.object({ target: z.string().min(2).max(300) }).safeParse(req.body);
+    const parsed = z.object({ target: z.string().min(2).max(300), autoPr: z.boolean().optional() }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_target" });
     try {
       const scanData = await scanRepositoryTarget(parsed.data.target);
       const saved = await scanStore.saveScan(scanData);
       recordEvent("system", "repo_scan", `Scanned repository ${saved.targetName}: ${saved.totalFindings} findings (${saved.dependenciesChecked} dependencies checked).`);
-      return reply.code(201).send({ scan: saved });
+
+      let pr: AutoPrResult | undefined;
+      const isGitHubRepo = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(parsed.data.target.trim());
+      if (isGitHubRepo && parsed.data.autoPr !== false && saved.totalFindings > 0) {
+        pr = await autoRemediateAndOpenPr({ ownerRepo: saved.targetName, scan: saved });
+        recordEvent(
+          pr.ok ? "blue" : "system",
+          "auto_pr",
+          pr.ok
+            ? `Opened pull request for ${saved.targetName} with ${pr.patchesApplied} fix(es).`
+            : `Skipped automatic pull request for ${saved.targetName}: ${pr.detail}`,
+        );
+      }
+
+      return reply.code(201).send({ scan: saved, pr });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : "scan_failed" });
     }

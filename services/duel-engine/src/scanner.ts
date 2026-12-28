@@ -121,7 +121,82 @@ function cleanSemver(raw: string): string | null {
   return m ? m[1] : null;
 }
 
-async function queryOsvBatch(pkgs: Array<{ ecosystem: "npm" | "PyPI"; name: string; version: string }>): Promise<ScanFindingRecord[]> {
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+interface OsvVuln {
+  id: string;
+  affected?: Array<{
+    package?: { name?: string; ecosystem?: string };
+    ranges?: Array<{ events?: Array<{ fixed?: string }> }>;
+  }>;
+}
+
+export function pickFixedVersion(
+  currentVersion: string,
+  vulns: OsvVuln[],
+  pkgName: string,
+  ecosystem: "npm" | "PyPI",
+): string | null {
+  const curMajor = Number(currentVersion.split(".")[0]);
+  const candidates = new Set<string>();
+  const lowerPkg = pkgName.toLowerCase();
+
+  for (const v of vulns) {
+    for (const a of v.affected ?? []) {
+      const aName = a.package?.name?.toLowerCase();
+      const aEco = a.package?.ecosystem;
+      if (aName && aName !== lowerPkg) continue;
+      if (aEco && aEco !== ecosystem) continue;
+      for (const r of a.ranges ?? []) {
+        for (const ev of r.events ?? []) {
+          if (ev.fixed && /^\d+\.\d+\.\d+$/.test(ev.fixed) && compareSemver(ev.fixed, currentVersion) > 0) {
+            candidates.add(ev.fixed);
+          }
+        }
+      }
+    }
+  }
+  if (!candidates.size) return null;
+  const sorted = [...candidates].sort(compareSemver);
+  const sameMajor = sorted.filter((ver) => Number(ver.split(".")[0]) === curMajor);
+  // Prefer the highest patched version inside the same major to avoid breaking upgrades while closing known advisories
+  return (sameMajor.length ? sameMajor : sorted).at(-1) ?? null;
+}
+
+export async function resolveFixedVersion(
+  ecosystem: "npm" | "PyPI",
+  name: string,
+  currentVersion: string,
+): Promise<{ fixedVersion: string | null; vulnIds: string[] }> {
+  try {
+    const res = await fetch("https://api.osv.dev/v1/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ package: { name, ecosystem }, version: currentVersion }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return { fixedVersion: null, vulnIds: [] };
+    const data = (await res.json()) as { vulns?: OsvVuln[] };
+    const vulns = data.vulns ?? [];
+    const vulnIds = vulns.map((v) => v.id);
+    const fixedVersion = pickFixedVersion(currentVersion, vulns, name, ecosystem);
+    return { fixedVersion, vulnIds };
+  } catch {
+    return { fixedVersion: null, vulnIds: [] };
+  }
+}
+
+async function queryOsvBatch(
+  pkgs: Array<{ ecosystem: "npm" | "PyPI"; name: string; version: string; manifestPath: string }>,
+): Promise<ScanFindingRecord[]> {
   if (!pkgs.length) return [];
   const batch = pkgs.slice(0, 60);
   try {
@@ -134,31 +209,41 @@ async function queryOsvBatch(pkgs: Array<{ ecosystem: "npm" | "PyPI"; name: stri
           version: p.version,
         })),
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as { results?: Array<{ vulns?: Array<{ id: string; modified?: string }> }> };
-    const findings: ScanFindingRecord[] = [];
     const hits = data.results ?? [];
-    for (let i = 0; i < hits.length && findings.length < 25; i++) {
+    const vulnerable: Array<{ pkg: (typeof batch)[number]; vulns: Array<{ id: string }> }> = [];
+    for (let i = 0; i < hits.length && vulnerable.length < 25; i++) {
       const vulns = hits[i]?.vulns ?? [];
-      if (!vulns.length) continue;
-      const pkg = batch[i];
-      const topId = vulns[0].id;
-      findings.push({
-        findingKey: `CVE-${pkg.name}-${topId}`,
-        category: "cve",
-        title: `Vulnerable dependency: ${pkg.name}@${pkg.version}`,
-        severity: vulns.length >= 3 ? "high" : "medium",
-        cvss: vulns.length >= 3 ? 7.8 : 6.1,
-        location: `${pkg.ecosystem}:${pkg.name}@${pkg.version}`,
-        description: `OSV.dev reports ${vulns.length} known advisory/advisories affecting ${pkg.name} ${pkg.version} (including ${topId}).`,
-        evidence: vulns.slice(0, 4).map((v) => v.id).join(", "),
-        remediation: `Upgrade ${pkg.name} to the latest patched release and re-run dependency checks.`,
-        cveId: topId,
-      });
+      if (vulns.length) vulnerable.push({ pkg: batch[i], vulns });
     }
-    return findings;
+
+    // Resolve exact patched versions in parallel from OSV.dev advisory ranges
+    const resolved = await Promise.all(
+      vulnerable.map(async ({ pkg, vulns }) => {
+        const { fixedVersion } = await resolveFixedVersion(pkg.ecosystem, pkg.name, pkg.version);
+        const topId = vulns[0].id;
+        return {
+          findingKey: `CVE-${pkg.name}-${topId}`,
+          category: "cve" as const,
+          title: `Vulnerable dependency: ${pkg.name}@${pkg.version}`,
+          severity: vulns.length >= 3 ? ("high" as const) : ("medium" as const),
+          cvss: vulns.length >= 3 ? 7.8 : 6.1,
+          location: `${pkg.ecosystem}:${pkg.name}@${pkg.version}`,
+          description: `OSV.dev reports ${vulns.length} known advisory/advisories affecting ${pkg.name} ${pkg.version} (including ${topId}).`,
+          evidence: vulns.slice(0, 4).map((v) => v.id).join(", "),
+          remediation: fixedVersion
+            ? `Upgrade ${pkg.name} from ${pkg.version} to ${fixedVersion} in ${pkg.manifestPath}.`
+            : `Upgrade ${pkg.name} to the latest patched release and re-run dependency checks.`,
+          cveId: topId,
+          manifestPath: pkg.manifestPath,
+          fixedVersion: fixedVersion ?? undefined,
+        };
+      }),
+    );
+    return resolved;
   } catch {
     return [];
   }
@@ -192,7 +277,7 @@ export async function scanRepositoryTarget(targetInput: string): Promise<Omit<Sc
     const files = await collectFiles(scanDir);
     const findings: ScanFindingRecord[] = [];
     const routes = new Set<string>();
-    const pkgs: Array<{ ecosystem: "npm" | "PyPI"; name: string; version: string }> = [];
+    const pkgs: Array<{ ecosystem: "npm" | "PyPI"; name: string; version: string; manifestPath: string }> = [];
 
     for (const full of files) {
       const rel = path.relative(scanDir, full).replace(/\\/g, "/");
@@ -204,7 +289,7 @@ export async function scanRepositoryTarget(targetInput: string): Promise<Omit<Sc
           const pkgJson = JSON.parse(raw) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
           for (const [name, ver] of Object.entries({ ...(pkgJson.dependencies ?? {}), ...(pkgJson.devDependencies ?? {}) })) {
             const clean = cleanSemver(ver);
-            if (clean) pkgs.push({ ecosystem: "npm", name, version: clean });
+            if (clean) pkgs.push({ ecosystem: "npm", name, version: clean, manifestPath: rel });
           }
         } catch {
           // ignore invalid JSON
@@ -216,7 +301,7 @@ export async function scanRepositoryTarget(targetInput: string): Promise<Omit<Sc
         const raw = await fs.readFile(full, "utf8").catch(() => "");
         for (const line of raw.split("\n")) {
           const m = /^([A-Za-z0-9_.-]+)==(\d+\.\d+\.\d+)/.exec(line.trim());
-          if (m) pkgs.push({ ecosystem: "PyPI", name: m[1], version: m[2] });
+          if (m) pkgs.push({ ecosystem: "PyPI", name: m[1], version: m[2], manifestPath: rel });
         }
         continue;
       }

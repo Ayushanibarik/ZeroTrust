@@ -255,6 +255,12 @@ export default function HomePage() {
     verificationDetail: string;
   } | null>(null);
   const [patching, setPatching] = useState(false);
+  const [scanPr, setScanPr] = useState<{
+    scanId: string;
+    ok: boolean;
+    prUrl?: string;
+    detail: string;
+  } | null>(null);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/state`).then((r) => r.json()).then((d: Snapshot) => setSnap(d)).catch(() => {});
@@ -334,12 +340,17 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = (await r.json()) as { scan?: ScanRecord; error?: string };
+      const data = (await r.json()) as {
+        scan?: ScanRecord;
+        pr?: { ok: boolean; prUrl?: string; detail: string };
+        error?: string;
+      };
       if (!r.ok || !data.scan) throw new Error(data.error || "Scan failed");
       setActiveScan(data.scan);
       setScans((prev) => [data.scan!, ...prev]);
       setSelectedFindingKey(data.scan.findings[0]?.findingKey ?? null);
       setPatchPreview(null);
+      setScanPr(data.pr ? { scanId: data.scan.id, ...data.pr } : null);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Could not complete scan");
     } finally {
@@ -647,6 +658,23 @@ export default function HomePage() {
 
               {scanError && (
                 <p className="mt-3 text-[12.5px] text-[var(--status-alert)]">{scanError}</p>
+              )}
+              {scanPr && scanPr.scanId === activeScan?.id && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-[12.5px]">
+                  <span style={{ color: scanPr.ok ? "var(--status-ok)" : "var(--text-muted)" }}>
+                    {scanPr.detail}
+                  </span>
+                  {scanPr.ok && scanPr.prUrl && (
+                    <a
+                      href={scanPr.prUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] underline-offset-4 hover:underline"
+                    >
+                      View pull request <ArrowRight className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
               )}
             </section>
 

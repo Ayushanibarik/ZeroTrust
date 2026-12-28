@@ -13,6 +13,8 @@ export interface ScanFindingRecord {
   remediation: string;
   cwe?: string;
   cveId?: string;
+  manifestPath?: string;
+  fixedVersion?: string;
 }
 
 export interface ScanRecord {

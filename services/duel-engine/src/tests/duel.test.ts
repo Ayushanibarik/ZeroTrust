@@ -8,9 +8,9 @@ import { runFullBenchmark } from "../benchmark.js";
 import { chainHash, VULN_CATALOG } from "../catalog.js";
 import { exportScanToMarkdown, exportScanToSarif } from "../exporter.js";
 import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../fuzzer.js";
-import { previewAndVerifyPatch } from "../patcher.js";
+import { applyFindingsToContent, previewAndVerifyPatch } from "../patcher.js";
 import { generateExecutivePdf, generateScanPdf } from "../pdf-report.js";
-import { scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
+import { pickFixedVersion, scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
 
 test("all 6 vulnerabilities are genuinely exploitable unpatched, blocked when patched, and keep regressions green", async () => {
   const twin = await startArenaTwin(4199);
@@ -132,6 +132,95 @@ test("patcher generates real unified diff and verifies zero remaining findings o
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("patcher upgrades package.json and requirements.txt CVEs and picks same-major patched semver", async () => {
+  const fixed = pickFixedVersion(
+    "5.0.8",
+    [
+      {
+        id: "GHSA-1",
+        affected: [
+          {
+            package: { name: "vite", ecosystem: "npm" },
+            ranges: [{ events: [{ fixed: "deadbeef123456" }, { fixed: "5.4.12" }, { fixed: "5.4.21" }, { fixed: "6.0.15" }] }],
+          },
+        ],
+      },
+    ],
+    "vite",
+    "npm",
+  );
+  assert.equal(fixed, "5.4.21");
+
+  const pkgContent = `{\n  "devDependencies": {\n    "vite": "^5.0.8"\n  }\n}\n`;
+  const npmPatched = applyFindingsToContent("frontend/package.json", pkgContent, [
+    {
+      findingKey: "CVE-vite-1",
+      category: "cve",
+      title: "Vulnerable dependency: vite@5.0.8",
+      severity: "high",
+      cvss: 7.8,
+      location: "npm:vite@5.0.8",
+      description: "desc",
+      remediation: "upgrade",
+      cveId: "GHSA-1",
+      manifestPath: "frontend/package.json",
+      fixedVersion: "5.4.21",
+    },
+  ]);
+  assert.equal(npmPatched.appliedCount, 1);
+  assert.match(npmPatched.updated, /"vite": "\^5\.4\.21"/);
+  assert.match(npmPatched.unifiedDiff, /--- a\/frontend\/package\.json/);
+
+  const reqContent = "fastapi==0.109.0\npython-dotenv==1.0.0\n";
+  const pyPatched = applyFindingsToContent("backend/requirements.txt", reqContent, [
+    {
+      findingKey: "CVE-fastapi-1",
+      category: "cve",
+      title: "Vulnerable dependency: fastapi@0.109.0",
+      severity: "medium",
+      cvss: 6.1,
+      location: "PyPI:fastapi@0.109.0",
+      description: "desc",
+      remediation: "upgrade",
+      cveId: "PYSEC-2024-38",
+      manifestPath: "backend/requirements.txt",
+      fixedVersion: "0.109.1",
+    },
+    {
+      findingKey: "CVE-dotenv-1",
+      category: "cve",
+      title: "Vulnerable dependency: python-dotenv@1.0.0",
+      severity: "medium",
+      cvss: 6.1,
+      location: "PyPI:python-dotenv@1.0.0",
+      description: "desc",
+      remediation: "upgrade",
+      cveId: "GHSA-mf9w-mj56-hr94",
+      manifestPath: "backend/requirements.txt",
+      fixedVersion: "1.2.2",
+    },
+  ]);
+  assert.equal(pyPatched.appliedCount, 2);
+  assert.equal(pyPatched.updated, "fastapi==0.109.1\npython-dotenv==1.2.2\n");
+
+  const dryRun = await previewAndVerifyPatch({
+    finding: {
+      findingKey: "CVE-vite-1",
+      category: "cve",
+      title: "Vulnerable dependency: vite@5.0.8",
+      severity: "high",
+      cvss: 7.8,
+      location: "npm:vite@5.0.8",
+      description: "desc",
+      remediation: "upgrade",
+      manifestPath: "frontend/package.json",
+      fixedVersion: "5.4.21",
+    },
+  });
+  assert.match(dryRun.unifiedDiff, /--- a\/frontend\/package\.json/);
+  assert.match(dryRun.unifiedDiff, /5\.4\.21/);
 });
 
 test("polyglot benchmark achieves 100% recall, 0 FP, and produces valid PDF 1.4 reports", async () => {
