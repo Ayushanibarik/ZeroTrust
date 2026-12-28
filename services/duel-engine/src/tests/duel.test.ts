@@ -4,10 +4,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { startArenaTwin } from "../arena-target.js";
+import { runFullBenchmark } from "../benchmark.js";
 import { chainHash, VULN_CATALOG } from "../catalog.js";
 import { exportScanToMarkdown, exportScanToSarif } from "../exporter.js";
 import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../fuzzer.js";
 import { previewAndVerifyPatch } from "../patcher.js";
+import { generateExecutivePdf, generateScanPdf } from "../pdf-report.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
 
 test("all 6 vulnerabilities are genuinely exploitable unpatched, blocked when patched, and keep regressions green", async () => {
@@ -130,4 +132,48 @@ test("patcher generates real unified diff and verifies zero remaining findings o
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("polyglot benchmark achieves 100% recall, 0 FP, and produces valid PDF 1.4 reports", async () => {
+  const report = await runFullBenchmark();
+  assert.equal(report.novaPay.blockedOnReplay, report.novaPay.totalChecks);
+  assert.equal(report.novaPay.regressionsPassed, report.novaPay.totalChecks);
+  assert.equal(report.polyglot.tp, 4);
+  assert.equal(report.polyglot.fp, 0);
+  assert.equal(report.polyglot.recallPct, 100);
+  assert.equal(report.polyglot.patchesVerifiedClean, report.polyglot.patchesAttempted);
+
+  const execPdf = generateExecutivePdf(report).toString("utf8");
+  assert.ok(execPdf.startsWith("%PDF-1.4"));
+  assert.ok(execPdf.includes("xref"));
+  assert.ok(execPdf.trim().endsWith("%%EOF"));
+
+  const scanPdf = generateScanPdf({
+    id: "pdf-test-1",
+    sourceType: "openapi",
+    targetName: "Billing API",
+    status: "completed",
+    maxCvss: 9.1,
+    totalFindings: 1,
+    criticalCount: 1,
+    highCount: 0,
+    routesDiscovered: ["DELETE /admin/users/{id}"],
+    dependenciesChecked: 0,
+    findings: [
+      {
+        findingKey: "f1",
+        category: "openapi",
+        title: "Unauthenticated admin delete",
+        severity: "critical",
+        cvss: 9.1,
+        location: "DELETE /admin/users/{id}",
+        description: "Missing authentication check.",
+        remediation: "Require admin role check.",
+        cwe: "CWE-306",
+      },
+    ],
+    createdAt: new Date().toISOString(),
+  }).toString("utf8");
+  assert.ok(scanPdf.startsWith("%PDF-1.4"));
+  assert.ok(scanPdf.includes("Unauthenticated admin delete"));
 });

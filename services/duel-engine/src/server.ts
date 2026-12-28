@@ -3,11 +3,13 @@ import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import { z } from "zod";
 import { startArenaTwin, type VulnId } from "./arena-target.js";
+import { runFullBenchmark, type BenchmarkReport } from "./benchmark.js";
 import { buildAttackGraph, chainHash, VULN_CATALOG } from "./catalog.js";
 import { createScanStore } from "./db.js";
 import { exportScanToMarkdown, exportScanToSarif } from "./exporter.js";
 import { runDynamicTargetScan } from "./fuzzer.js";
 import { createGitHubPullRequest, previewAndVerifyPatch } from "./patcher.js";
+import { generateExecutivePdf, generateScanPdf } from "./pdf-report.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "./scanner.js";
 
 const PORT = Number(process.env.PORT ?? 4100);
@@ -64,6 +66,7 @@ export async function buildDuelServer() {
 
   const clients = new Set<{ send(d: string): void; readyState: number; on(ev: string, cb: () => void): void }>();
   let duelRunning = false;
+  let latestBenchmark: BenchmarkReport | null = null;
   let ledger: BattleEvent[] = [];
   let prevHash = "GENESIS";
   let graph = buildAttackGraph();
@@ -220,6 +223,12 @@ export async function buildDuelServer() {
     const format = ((req.query as { format?: string }).format ?? "sarif").toLowerCase();
     const scan = await scanStore.getScan(id);
     if (!scan) return reply.code(404).send({ error: "scan_not_found" });
+    if (format === "pdf") {
+      const pdfBuf = generateScanPdf(scan);
+      reply.header("Content-Type", "application/pdf");
+      reply.header("Content-Disposition", `attachment; filename="zerotrust-audit-${id.slice(0, 8)}.pdf"`);
+      return reply.send(pdfBuf);
+    }
     if (format === "md" || format === "markdown") {
       reply.header("Content-Type", "text/markdown; charset=utf-8");
       reply.header("Content-Disposition", `attachment; filename="zerotrust-report-${id.slice(0, 8)}.md"`);
@@ -228,6 +237,30 @@ export async function buildDuelServer() {
     reply.header("Content-Type", "application/sarif+json; charset=utf-8");
     reply.header("Content-Disposition", `attachment; filename="zerotrust-results-${id.slice(0, 8)}.sarif"`);
     return exportScanToSarif(scan);
+  });
+
+  // M4: Reproducible multi-framework Benchmark Scorecard + Executive PDF Packet
+  app.get("/api/benchmark/latest", async () => {
+    if (!latestBenchmark) latestBenchmark = await runFullBenchmark();
+    return { report: latestBenchmark };
+  });
+
+  app.post("/api/benchmark/run", async () => {
+    latestBenchmark = await runFullBenchmark();
+    recordEvent(
+      "system",
+      "benchmark_run",
+      `Benchmark completed: NovaPay ${latestBenchmark.novaPay.blockedOnReplay}/${latestBenchmark.novaPay.totalChecks} blocked, Polyglot recall ${latestBenchmark.polyglot.recallPct}%.`,
+    );
+    return { report: latestBenchmark };
+  });
+
+  app.get("/api/report/executive.pdf", async (_req, reply) => {
+    if (!latestBenchmark) latestBenchmark = await runFullBenchmark();
+    const pdfBuf = generateExecutivePdf(latestBenchmark);
+    reply.header("Content-Type", "application/pdf");
+    reply.header("Content-Disposition", 'attachment; filename="zerotrust-executive-report.pdf"');
+    return reply.send(pdfBuf);
   });
 
   // M3: Real unified patch preview + isolated re-scan verification (and optional GitHub PR)

@@ -75,6 +75,34 @@ interface ScanRecord {
   createdAt: string;
 }
 
+interface BenchmarkReport {
+  runAt: string;
+  novaPay: {
+    totalChecks: number;
+    exploitsProven: number;
+    blockedOnReplay: number;
+    regressionsPassed: number;
+    recallPct: number;
+    regressionRatePct: number;
+    durationMs: number;
+  };
+  polyglot: {
+    target: string;
+    expectedCwes: string[];
+    tp: number;
+    fp: number;
+    fn: number;
+    precisionPct: number;
+    recallPct: number;
+    falsePositiveRatePct: number;
+    patchesAttempted: number;
+    patchesVerifiedClean: number;
+    patchSuccessRatePct: number;
+    durationMs: number;
+  };
+  compliance: Array<{ standard: string; control: string; readinessPct: number; note: string }>;
+}
+
 const PLAIN: Record<string, { title: string; desc: string; defaultInput: string; readOnlyHint?: string }> = {
   "ZT-001": { title: "Cross-account invoice access", desc: "One customer can open another customer's private invoice.", defaultInput: "inv-1001" },
   "ZT-002": { title: "Search filter bypass", desc: "A crafted search query returns other customers' payments.", defaultInput: "' OR 1=1 --" },
@@ -200,7 +228,10 @@ function FlowMap({ nodes, edges, selectedId, onSelect }: { nodes: GraphNode[]; e
 
 export default function HomePage() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [tab, setTab] = useState<"overview" | "scan" | "flow" | "history">("overview");
+  const [tab, setTab] = useState<"overview" | "scan" | "benchmarks" | "flow" | "history">("overview");
+  const [benchmark, setBenchmark] = useState<BenchmarkReport | null>(null);
+  const [benchRunning, setBenchRunning] = useState(false);
+  const [activeHop, setActiveHop] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>("ZT-004");
   const [input, setInput] = useState<string>(PLAIN["ZT-004"].defaultInput);
   const [result, setResult] = useState<{ exposed: boolean; label: string; detail: string } | null>(null);
@@ -235,6 +266,12 @@ export default function HomePage() {
           setActiveScan(d.items[0]);
           setSelectedFindingKey(d.items[0].findings[0]?.findingKey ?? null);
         }
+      })
+      .catch(() => {});
+    fetch(`${API_BASE}/api/benchmark/latest`)
+      .then((r) => r.json())
+      .then((d: { report?: BenchmarkReport }) => {
+        if (d.report) setBenchmark(d.report);
       })
       .catch(() => {});
 
@@ -328,6 +365,17 @@ export default function HomePage() {
     }
   };
 
+  const runBenchmark = async () => {
+    setBenchRunning(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/benchmark/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const d = (await r.json()) as { report?: BenchmarkReport };
+      if (d.report) setBenchmark(d.report);
+    } finally {
+      setBenchRunning(false);
+    }
+  };
+
   const findings = snap?.findings ?? [];
   const selected = findings.find((f) => f.id === selectedId) ?? findings[0];
   const copy = PLAIN[selectedId];
@@ -354,8 +402,8 @@ export default function HomePage() {
             </span>
           </div>
 
-          <nav className="order-3 flex w-full justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 sm:order-2 sm:w-auto" aria-label="Workspace views">
-            {([["overview", "Overview"], ["scan", "Scan target"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
+          <nav className="order-3 flex w-full flex-wrap justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 sm:order-2 sm:w-auto" aria-label="Workspace views">
+            {([["overview", "Overview"], ["scan", "Scan target"], ["benchmarks", "Benchmarks"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setTab(id)}
@@ -604,24 +652,47 @@ export default function HomePage() {
 
             {activeScan && activeScan.killChains && activeScan.killChains.length > 0 && (
               <section className="card p-6">
-                <h3 className="mb-3 text-[13px] font-semibold text-[var(--text-secondary)]">
-                  Combined attack paths ({activeScan.killChains.length})
+                <h3 className="mb-4 text-[13px] font-semibold text-[var(--text-secondary)]">
+                  Visual attack paths ({activeScan.killChains.length})
                 </h3>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-4">
                   {activeScan.killChains.map((kc) => (
                     <div key={kc.id} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">{kc.title}</span>
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] font-semibold text-[var(--text-primary)]">{kc.title}</span>
                         <SeverityPill severity={kc.severity} />
                       </div>
-                      <p className="mt-1 text-[12.5px] text-[var(--text-muted)]">{kc.impact}</p>
-                      <div className="mt-2.5 space-y-1 text-[12px] text-[var(--text-secondary)]">
-                        {kc.steps.map((st) => (
-                          <div key={st.step}>
-                            {st.step}. {st.title} <span className="code text-[11px] text-[var(--text-muted)]">({st.evidence})</span>
-                          </div>
-                        ))}
+                      {/* Interactive Horizontal Kill-Chain Hop Flow */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-muted)]">
+                          Entry
+                        </span>
+                        {kc.steps.map((st) => {
+                          const hopKey = `${kc.id}-${st.step}`;
+                          const isOpen = activeHop === hopKey;
+                          return (
+                            <div key={hopKey} className="flex items-center gap-2">
+                              <ArrowRight className="h-3.5 w-3.5 text-[var(--status-alert)]" />
+                              <button
+                                onClick={() => setActiveHop(isOpen ? null : hopKey)}
+                                className="rounded-lg border px-3 py-1.5 text-left text-[12px] font-medium transition-colors"
+                                style={{
+                                  borderColor: isOpen ? "var(--status-alert)" : "var(--border-hairline)",
+                                  background: isOpen ? "var(--status-alert-soft)" : "var(--bg-surface)",
+                                  color: "var(--text-primary)",
+                                }}
+                              >
+                                {st.step}. {st.title}
+                              </button>
+                            </div>
+                          );
+                        })}
+                        <ArrowRight className="h-3.5 w-3.5 text-[var(--status-alert)]" />
+                        <span className="rounded-lg border border-[var(--status-alert)]/40 bg-[var(--status-alert-soft)] px-3 py-1.5 text-[12px] font-medium text-[var(--status-alert)]">
+                          Data / Account Risk
+                        </span>
                       </div>
+                      <p className="mt-3 text-[12.5px] text-[var(--text-muted)]">{kc.impact}</p>
                     </div>
                   ))}
                 </div>
@@ -635,7 +706,13 @@ export default function HomePage() {
                     <h3 className="text-[13px] font-semibold text-[var(--text-secondary)]">
                       {activeScan.targetName} · {activeScan.totalFindings} findings
                     </h3>
-                    <div className="flex gap-2">
+                    <div className="flex gap-3">
+                      <a
+                        href={`${API_BASE}/api/scans/${activeScan.id}/export?format=pdf`}
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-primary)] hover:opacity-80"
+                      >
+                        <Download className="h-3.5 w-3.5" /> PDF
+                      </a>
                       <a
                         href={`${API_BASE}/api/scans/${activeScan.id}/export?format=sarif`}
                         className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -733,6 +810,103 @@ export default function HomePage() {
                   )}
                 </section>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* BENCHMARKS: Reproducible evaluation scorecard + Standards Readiness + Executive PDF */}
+        {tab === "benchmarks" && (
+          <div className="space-y-6">
+            <section className="card flex flex-wrap items-center justify-between gap-4 p-6">
+              <div>
+                <h2 className="text-[16px] font-semibold">Evaluation scorecard</h2>
+                <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                  Live measured accuracy, speed, and patch verification across NovaPay and a multi-framework Express + FastAPI target.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <a href={`${API_BASE}/api/report/executive.pdf`} className="btn-outline inline-flex items-center gap-1.5">
+                  <Download className="h-3.5 w-3.5" /> Executive PDF
+                </a>
+                <button disabled={benchRunning} onClick={() => void runBenchmark()} className="btn-primary">
+                  {benchRunning ? "Running…" : "Re-run benchmark"}
+                </button>
+              </div>
+            </section>
+
+            {benchmark && (
+              <>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <section className="card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                    <div className="p-6">
+                      <h3 className="text-[14px] font-semibold">NovaPay live verification</h3>
+                      <p className="tabular mt-0.5 text-[12.5px] text-[var(--text-muted)]">Completed in {benchmark.novaPay.durationMs} ms</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-6 p-6">
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">Issues proven &amp; blocked</div>
+                        <div className="tabular mt-1 text-[28px] font-semibold text-[var(--status-ok)]">
+                          {benchmark.novaPay.blockedOnReplay}/{benchmark.novaPay.totalChecks}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">Regressions passing</div>
+                        <div className="tabular mt-1 text-[28px] font-semibold text-[var(--status-ok)]">
+                          {benchmark.novaPay.regressionRatePct}%
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                    <div className="p-6">
+                      <h3 className="text-[14px] font-semibold">{benchmark.polyglot.target}</h3>
+                      <p className="tabular mt-0.5 text-[12.5px] text-[var(--text-muted)]">Scan + patch re-scan in {benchmark.polyglot.durationMs} ms</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-6 p-6 sm:grid-cols-4">
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">Precision</div>
+                        <div className="tabular mt-1 text-[22px] font-semibold">{benchmark.polyglot.precisionPct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">Recall</div>
+                        <div className="tabular mt-1 text-[22px] font-semibold text-[var(--status-ok)]">{benchmark.polyglot.recallPct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">False positive</div>
+                        <div className="tabular mt-1 text-[22px] font-semibold">{benchmark.polyglot.falsePositiveRatePct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[12px] text-[var(--text-muted)]">Patches clean</div>
+                        <div className="tabular mt-1 text-[22px] font-semibold text-[var(--status-ok)]">
+                          {benchmark.polyglot.patchesVerifiedClean}/{benchmark.polyglot.patchesAttempted}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+
+                <section className="card p-6">
+                  <h3 className="mb-4 text-[14px] font-semibold">Standards readiness mapping</h3>
+                  <div className="space-y-4">
+                    {benchmark.compliance.map((c) => (
+                      <div key={c.standard}>
+                        <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
+                          <div>
+                            <span className="font-semibold text-[var(--text-primary)]">{c.standard}</span>
+                            <span className="ml-2 text-[var(--text-muted)]">{c.control}</span>
+                          </div>
+                          <span className="tabular font-semibold text-[var(--status-ok)]">{c.readinessPct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                          <div className="h-full rounded-full bg-[var(--status-ok)] transition-all duration-500" style={{ width: `${c.readinessPct}%` }} />
+                        </div>
+                        <p className="mt-1 text-[12px] text-[var(--text-muted)]">{c.note}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
             )}
           </div>
         )}

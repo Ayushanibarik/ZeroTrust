@@ -40,7 +40,7 @@ const SAST_RULES: SastRule[] = [
     title: "Unsafe HTML rendering sink",
     severity: "high",
     cvss: 7.4,
-    pattern: /\b(dangerouslySetInnerHTML|\.innerHTML\s*=)\b/,
+    pattern: /(?:\bdangerouslySetInnerHTML\b|\.innerHTML\s*=)/,
     description: "Direct HTML injection sink can execute attacker-controlled scripts if input is unescaped.",
     remediation: "Render plain text via framework bindings or sanitize with DOMPurify before rendering.",
   },
