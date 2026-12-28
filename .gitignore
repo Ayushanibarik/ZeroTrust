@@ -5,3 +5,4 @@ dist/
 *.log
 graphify-out/
 coverage/
+.serena/

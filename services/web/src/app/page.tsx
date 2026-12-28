@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight, Check, Download } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4100";
 const WS_BASE = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:4100";
@@ -39,6 +39,34 @@ interface Snapshot {
   stats: { total: number; proven: number; hardened: number };
 }
 
+interface ScanFinding {
+  findingKey: string;
+  category: "sast" | "cve" | "openapi" | "runtime";
+  title: string;
+  severity: "low" | "medium" | "high" | "critical";
+  cvss: number;
+  location: string;
+  description: string;
+  evidence?: string;
+  remediation: string;
+  cwe?: string;
+  cveId?: string;
+}
+
+interface ScanRecord {
+  id: string;
+  sourceType: "twin" | "repo" | "openapi";
+  targetName: string;
+  maxCvss: number;
+  totalFindings: number;
+  criticalCount: number;
+  highCount: number;
+  routesDiscovered: string[];
+  dependenciesChecked: number;
+  findings: ScanFinding[];
+  createdAt: string;
+}
+
 const PLAIN: Record<string, { title: string; desc: string; defaultInput: string; readOnlyHint?: string }> = {
   "ZT-001": { title: "Cross-account invoice access", desc: "One customer can open another customer's private invoice.", defaultInput: "inv-1001" },
   "ZT-002": { title: "Search filter bypass", desc: "A crafted search query returns other customers' payments.", defaultInput: "' OR 1=1 --" },
@@ -47,6 +75,20 @@ const PLAIN: Record<string, { title: string; desc: string; defaultInput: string;
   "ZT-005": { title: "Unescaped receipt content", desc: "A receipt note renders raw markup instead of plain text.", defaultInput: "<script>alert('xss')</script>" },
   "ZT-006": { title: "Restricted file download", desc: "A modified filename reads private files outside the export folder.", defaultInput: "../../etc/secrets.env" },
 };
+
+const SAMPLE_OPENAPI = JSON.stringify(
+  {
+    openapi: "3.0.3",
+    info: { title: "Acme Payments API" },
+    paths: {
+      "/v1/wallets/{walletId}/refund": { post: { summary: "Issue wallet refund" } },
+      "/v1/admin/users/{userId}": { delete: { summary: "Delete user account" } },
+      "/v1/invoices/{invoiceId}": { get: { summary: "Read invoice details" } },
+    },
+  },
+  null,
+  2,
+);
 
 function cleanText(s: string): string {
   return s.replace(/ZT-00(\d)/g, (_, n: string) => PLAIN[`ZT-00${n}`]?.title ?? `Check ${n}`);
@@ -82,12 +124,24 @@ function StatusPill({ status }: { status: Finding["status"] }) {
         ? { label: "Exposed", fg: "var(--status-alert)", bg: "var(--status-alert-soft)" }
         : { label: "Untested", fg: "var(--text-muted)", bg: "var(--bg-subtle)" };
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
-      style={{ color: cfg.fg, background: cfg.bg }}
-    >
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium" style={{ color: cfg.fg, background: cfg.bg }}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.fg }} />
       {cfg.label}
+    </span>
+  );
+}
+
+function SeverityPill({ severity }: { severity: ScanFinding["severity"] }) {
+  const cfg =
+    severity === "critical" || severity === "high"
+      ? { fg: "var(--status-alert)", bg: "var(--status-alert-soft)" }
+      : severity === "medium"
+        ? { fg: "var(--status-warn)", bg: "var(--status-warn-soft)" }
+        : { fg: "var(--text-muted)", bg: "var(--bg-subtle)" };
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium capitalize" style={{ color: cfg.fg, background: cfg.bg }}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.fg }} />
+      {severity}
     </span>
   );
 }
@@ -138,15 +192,36 @@ function FlowMap({ nodes, edges, selectedId, onSelect }: { nodes: GraphNode[]; e
 
 export default function HomePage() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [tab, setTab] = useState<"overview" | "flow" | "history">("overview");
+  const [tab, setTab] = useState<"overview" | "scan" | "flow" | "history">("overview");
   const [selectedId, setSelectedId] = useState<string>("ZT-004");
   const [input, setInput] = useState<string>(PLAIN["ZT-004"].defaultInput);
   const [result, setResult] = useState<{ exposed: boolean; label: string; detail: string } | null>(null);
   const [filter, setFilter] = useState<"all" | "issues" | "fixes">("all");
   const inspectorRef = useRef<HTMLElement | null>(null);
 
+  // Multi-target scanner state
+  const [scanMode, setScanMode] = useState<"repo" | "openapi">("repo");
+  const [repoTarget, setRepoTarget] = useState("https://github.com/Ayushanibarik/ZeroTrust");
+  const [openApiSpec, setOpenApiSpec] = useState(SAMPLE_OPENAPI);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [activeScan, setActiveScan] = useState<ScanRecord | null>(null);
+  const [selectedFindingKey, setSelectedFindingKey] = useState<string | null>(null);
+
   useEffect(() => {
     fetch(`${API_BASE}/api/state`).then((r) => r.json()).then((d: Snapshot) => setSnap(d)).catch(() => {});
+    fetch(`${API_BASE}/api/scans`)
+      .then((r) => r.json())
+      .then((d: { items?: ScanRecord[] }) => {
+        if (d.items?.length) {
+          setScans(d.items);
+          setActiveScan(d.items[0]);
+          setSelectedFindingKey(d.items[0].findings[0]?.findingKey ?? null);
+        }
+      })
+      .catch(() => {});
+
     const ws = new WebSocket(`${WS_BASE}/ws/duel`);
     ws.onmessage = (ev) => {
       try {
@@ -189,12 +264,36 @@ export default function HomePage() {
     if (d.result) setResult({ exposed: d.result.exploited, ...formatOutcome(selectedId, d.result.exploited, d.result.httpStatus, d.result.responseSnippet) });
   };
 
+  const runTargetScan = async () => {
+    setScanning(true);
+    setScanError(null);
+    try {
+      const endpoint = scanMode === "repo" ? "/api/scans/repo" : "/api/scans/openapi";
+      const body = scanMode === "repo" ? { target: repoTarget } : { spec: openApiSpec };
+      const r = await fetch(`${API_BASE}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = (await r.json()) as { scan?: ScanRecord; error?: string };
+      if (!r.ok || !data.scan) throw new Error(data.error || "Scan failed");
+      setActiveScan(data.scan);
+      setScans((prev) => [data.scan!, ...prev]);
+      setSelectedFindingKey(data.scan.findings[0]?.findingKey ?? null);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Could not complete scan");
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const findings = snap?.findings ?? [];
   const selected = findings.find((f) => f.id === selectedId) ?? findings[0];
   const copy = PLAIN[selectedId];
   const pct = snap && snap.stats.total > 0 ? Math.round((snap.stats.hardened / snap.stats.total) * 100) : 0;
   const allFixed = pct === 100;
   const filtered = (snap?.ledger ?? []).filter((e) => (filter === "issues" ? e.team === "red" : filter === "fixes" ? e.team === "blue" : true));
+  const selectedScanFinding = activeScan?.findings.find((f) => f.findingKey === selectedFindingKey) ?? activeScan?.findings[0];
 
   return (
     <div className="min-h-screen">
@@ -215,11 +314,11 @@ export default function HomePage() {
           </div>
 
           <nav className="order-3 flex w-full justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 sm:order-2 sm:w-auto" aria-label="Workspace views">
-            {([["overview", "Overview"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
+            {([["overview", "Overview"], ["scan", "Scan target"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setTab(id)}
-                className="flex-1 rounded-lg px-4 py-1.5 text-[13px] font-medium transition-all sm:flex-none"
+                className="flex-1 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-all sm:flex-none"
                 style={{
                   background: tab === id ? "var(--bg-subtle)" : "transparent",
                   color: tab === id ? "var(--text-primary)" : "var(--text-muted)",
@@ -269,13 +368,13 @@ export default function HomePage() {
               <div className="tabular mt-1 text-[28px] font-semibold leading-none tracking-[-0.02em]">{snap?.stats.proven ?? 0}</div>
             </div>
             <div>
-              <div className="text-[12.5px] text-[var(--text-muted)]">Integrity</div>
-              <div className="mt-1 text-[18px] font-semibold leading-8">{snap ? (snap.chainValid ? "Verified" : "Check needed") : "—"}</div>
+              <div className="text-[12.5px] text-[var(--text-muted)]">External scans</div>
+              <div className="tabular mt-1 text-[28px] font-semibold leading-none tracking-[-0.02em]">{scans.length}</div>
             </div>
           </div>
         </section>
 
-        {/* OVERVIEW: Master-Detail with flattened hairline Inspector + Flow shortcut */}
+        {/* OVERVIEW */}
         {tab === "overview" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <section className="space-y-2.5 lg:col-span-5">
@@ -310,7 +409,6 @@ export default function HomePage() {
               })}
             </section>
 
-            {/* Flattened Live Inspector: hairlines divide sections (no box-inside-box clutter) */}
             <section ref={inspectorRef} className="scroll-mt-24 lg:col-span-7">
               <div className="mb-3.5 px-1">
                 <h2 className="text-[13px] font-semibold text-[var(--text-secondary)]">Live inspector</h2>
@@ -333,7 +431,6 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  {/* Flat Sample Tester section */}
                   <div className="p-6">
                     <div className="mb-2.5 text-[12.5px] font-semibold text-[var(--text-secondary)]">Try a sample request</div>
                     <div className="flex flex-col gap-2 sm:flex-row">
@@ -365,7 +462,6 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  {/* Flat Before the Fix section */}
                   {selected.redEvidence && (
                     <div className="p-6">
                       <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Before the fix</div>
@@ -376,7 +472,6 @@ export default function HomePage() {
                     </div>
                   )}
 
-                  {/* Flat Applied Code Change section */}
                   <div className="p-6">
                     <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Applied code change</div>
                     <pre className="code overflow-x-auto rounded-lg bg-[var(--bg-canvas)] p-3.5 text-[12px] leading-relaxed">
@@ -390,6 +485,150 @@ export default function HomePage() {
                 </div>
               )}
             </section>
+          </div>
+        )}
+
+        {/* SCAN TARGET: Real GitHub/Local Repo + Dependency Advisories + OpenAPI Scanner + Exports */}
+        {tab === "scan" && (
+          <div className="space-y-6">
+            <section className="card p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[16px] font-semibold">Scan a repository or API specification</h2>
+                  <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                    Checks source files, dependency advisories, and endpoint authentication contracts.
+                  </p>
+                </div>
+                <div className="flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
+                  {([["repo", "Repository"], ["openapi", "API spec"]] as const).map(([m, lbl]) => (
+                    <button
+                      key={m}
+                      onClick={() => setScanMode(m)}
+                      className="rounded-lg px-3 py-1 text-[12px] font-medium"
+                      style={{
+                        background: scanMode === m ? "var(--bg-subtle)" : "transparent",
+                        color: scanMode === m ? "var(--text-primary)" : "var(--text-muted)",
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {scanMode === "repo" ? (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={repoTarget}
+                    onChange={(e) => setRepoTarget(e.target.value)}
+                    placeholder="https://github.com/owner/repo or local folder path"
+                    className="code h-[38px] min-h-[38px] flex-1 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-white/40"
+                  />
+                  <button disabled={scanning || !repoTarget.trim()} onClick={() => void runTargetScan()} className="btn-primary h-[38px] shrink-0">
+                    {scanning ? "Scanning…" : "Start scan"}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <textarea
+                    value={openApiSpec}
+                    onChange={(e) => setOpenApiSpec(e.target.value)}
+                    rows={6}
+                    className="code w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] p-3 text-[12px] text-[var(--text-primary)] outline-none focus:border-white/40"
+                  />
+                  <div className="flex justify-end">
+                    <button disabled={scanning || !openApiSpec.trim()} onClick={() => void runTargetScan()} className="btn-primary">
+                      {scanning ? "Analyzing…" : "Analyze API spec"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {scanError && (
+                <p className="mt-3 text-[12.5px] text-[var(--status-alert)]">{scanError}</p>
+              )}
+            </section>
+
+            {activeScan && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <section className="space-y-2.5 lg:col-span-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <h3 className="text-[13px] font-semibold text-[var(--text-secondary)]">
+                      {activeScan.targetName} · {activeScan.totalFindings} findings
+                    </h3>
+                    <div className="flex gap-2">
+                      <a
+                        href={`${API_BASE}/api/scans/${activeScan.id}/export?format=sarif`}
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> SARIF
+                      </a>
+                      <a
+                        href={`${API_BASE}/api/scans/${activeScan.id}/export?format=md`}
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Report
+                      </a>
+                    </div>
+                  </div>
+                  {activeScan.findings.length === 0 ? (
+                    <div className="card p-6 text-[13.5px] text-[var(--status-ok)]">
+                      No vulnerabilities or vulnerable dependencies detected.
+                    </div>
+                  ) : (
+                    activeScan.findings.map((f) => {
+                      const isSel = selectedScanFinding?.findingKey === f.findingKey;
+                      return (
+                        <button
+                          key={f.findingKey}
+                          onClick={() => setSelectedFindingKey(f.findingKey)}
+                          className="flex w-full items-start justify-between gap-3 rounded-xl border p-4 text-left transition-all"
+                          style={{
+                            borderColor: isSel ? "rgba(255,255,255,0.28)" : "var(--border-hairline)",
+                            background: isSel ? "var(--bg-elevated)" : "var(--bg-surface)",
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">{f.title}</div>
+                            <p className="code mt-0.5 truncate text-[11.5px] text-[var(--text-muted)]">{f.location}</p>
+                          </div>
+                          <SeverityPill severity={f.severity} />
+                        </button>
+                      );
+                    })
+                  )}
+                </section>
+
+                <section className="lg:col-span-7">
+                  {selectedScanFinding && (
+                    <div className="card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                      <div className="p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <h3 className="text-[19px] font-semibold tracking-[-0.02em]">{selectedScanFinding.title}</h3>
+                            <p className="code mt-1 text-[12px] text-[var(--text-muted)]">{selectedScanFinding.location}</p>
+                          </div>
+                          <SeverityPill severity={selectedScanFinding.severity} />
+                        </div>
+                        <p className="mt-3 text-[14px] leading-relaxed text-[var(--text-secondary)]">{selectedScanFinding.description}</p>
+                      </div>
+                      {selectedScanFinding.evidence && (
+                        <div className="p-6">
+                          <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Matched evidence</div>
+                          <pre className="code whitespace-pre-wrap break-words rounded-lg bg-[var(--bg-canvas)] p-3.5 text-[12px] text-[var(--text-primary)]">
+                            {selectedScanFinding.evidence}
+                          </pre>
+                        </div>
+                      )}
+                      <div className="p-6">
+                        <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Recommended fix</div>
+                        <p className="text-[13.5px] leading-relaxed text-[var(--status-ok)]">{selectedScanFinding.remediation}</p>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         )}
 

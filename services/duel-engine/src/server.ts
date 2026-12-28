@@ -4,6 +4,9 @@ import Fastify from "fastify";
 import { z } from "zod";
 import { startArenaTwin, type VulnId } from "./arena-target.js";
 import { buildAttackGraph, chainHash, VULN_CATALOG } from "./catalog.js";
+import { createScanStore } from "./db.js";
+import { exportScanToMarkdown, exportScanToSarif } from "./exporter.js";
+import { scanOpenApiTarget, scanRepositoryTarget } from "./scanner.js";
 
 const PORT = Number(process.env.PORT ?? 4100);
 const TWIN_PORT = Number(process.env.TWIN_PORT ?? 4101);
@@ -49,7 +52,8 @@ interface BattleEvent {
 
 export async function buildDuelServer() {
   const twin = await startArenaTwin(TWIN_PORT);
-  const app = Fastify({ logger: false });
+  const scanStore = await createScanStore();
+  const app = Fastify({ logger: false, bodyLimit: 1_048_576 });
   app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
     done(null, body ? {} : {});
   });
@@ -152,8 +156,52 @@ export async function buildDuelServer() {
     broadcast({ type: "snapshot", snapshot: snapshot() });
   }
 
-  app.get("/healthz", async () => ({ status: "ok", mode: "local_free_zero_key", twinUrl: twin.url }));
+  app.get("/healthz", async () => ({ status: "ok", mode: "local_free_zero_key", twinUrl: twin.url, storage: scanStore.mode }));
   app.get("/api/state", async () => snapshot());
+
+  // Industry-grade Multi-Target Scanning (GitHub/Local Repo + OSV.dev CVEs + OpenAPI)
+  app.post("/api/scans/repo", async (req, reply) => {
+    const parsed = z.object({ target: z.string().min(2).max(300) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_target" });
+    try {
+      const scanData = await scanRepositoryTarget(parsed.data.target);
+      const saved = await scanStore.saveScan(scanData);
+      recordEvent("system", "repo_scan", `Scanned repository ${saved.targetName}: ${saved.totalFindings} findings (${saved.dependenciesChecked} dependencies checked).`);
+      return reply.code(201).send({ scan: saved });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "scan_failed" });
+    }
+  });
+
+  app.post("/api/scans/openapi", async (req, reply) => {
+    const parsed = z.object({ spec: z.string().min(10).max(500_000), name: z.string().max(120).optional() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_openapi_payload" });
+    try {
+      const scanData = scanOpenApiTarget(parsed.data.spec, parsed.data.name);
+      const saved = await scanStore.saveScan(scanData);
+      recordEvent("system", "openapi_scan", `Scanned OpenAPI contract ${saved.targetName}: ${saved.totalFindings} findings across ${saved.routesDiscovered.length} endpoints.`);
+      return reply.code(201).send({ scan: saved });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "openapi_parse_failed" });
+    }
+  });
+
+  app.get("/api/scans", async () => ({ storage: scanStore.mode, items: await scanStore.listScans(20) }));
+
+  app.get("/api/scans/:id/export", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const format = ((req.query as { format?: string }).format ?? "sarif").toLowerCase();
+    const scan = await scanStore.getScan(id);
+    if (!scan) return reply.code(404).send({ error: "scan_not_found" });
+    if (format === "md" || format === "markdown") {
+      reply.header("Content-Type", "text/markdown; charset=utf-8");
+      reply.header("Content-Disposition", `attachment; filename="zerotrust-report-${id.slice(0, 8)}.md"`);
+      return exportScanToMarkdown(scan);
+    }
+    reply.header("Content-Type", "application/sarif+json; charset=utf-8");
+    reply.header("Content-Disposition", `attachment; filename="zerotrust-results-${id.slice(0, 8)}.sarif"`);
+    return exportScanToSarif(scan);
+  });
 
   app.get("/ws/duel", { websocket: true }, (socket) => {
     clients.add(socket);
@@ -254,6 +302,7 @@ export async function buildDuelServer() {
   });
 
   app.addHook("onClose", async () => {
+    await scanStore.close();
     await twin.close();
   });
 
