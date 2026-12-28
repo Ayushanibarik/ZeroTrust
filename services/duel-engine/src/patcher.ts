@@ -367,18 +367,12 @@ export async function autoRemediateAndOpenPr(params: {
     };
   }
   const repoInfo = (await repoRes.json()) as {
+    name?: string;
     default_branch?: string;
     permissions?: { push?: boolean };
   };
-  if (repoInfo.permissions && !repoInfo.permissions.push) {
-    return {
-      ok: false,
-      patchesApplied: 0,
-      filesUpdated: [],
-      detail: `Token does not have write permission on ${params.ownerRepo}; local patches remain available.`,
-    };
-  }
   const baseBranch = repoInfo.default_branch ?? "main";
+  const hasDirectPush = Boolean(repoInfo.permissions?.push);
 
   // Group findings by safe relative file path
   const byFile = new Map<string, ScanFindingRecord[]>();
@@ -450,18 +444,61 @@ export async function autoRemediateAndOpenPr(params: {
     };
   }
 
-  const refRes = await ghFetch(`/repos/${params.ownerRepo}/git/ref/heads/${encodeURIComponent(baseBranch)}`, token);
-  if (!refRes.ok) {
-    return { ok: false, patchesApplied: 0, filesUpdated: [], detail: `Could not read branch ${baseBranch} (${refRes.status}).` };
-  }
-  const refData = (await refRes.json()) as { object?: { sha?: string } };
-  const baseSha = refData.object?.sha;
-  if (!baseSha) {
-    return { ok: false, patchesApplied: 0, filesUpdated: [], detail: "Base commit SHA unavailable." };
+  // Determine target repo for branch + commits (direct push if owned, otherwise fork + cross-repo PR)
+  let targetRepo = params.ownerRepo;
+  let prHead = "";
+  const headBranch = `zerotrust/fix-${params.scan.id.slice(0, 8)}-${randomUUID().slice(0, 4)}`;
+
+  if (!hasDirectPush) {
+    const userRes = await ghFetch("/user", token);
+    if (!userRes.ok) {
+      return {
+        ok: false,
+        patchesApplied: 0,
+        filesUpdated: [],
+        detail: `No write access on ${params.ownerRepo} and could not resolve token user for forking (${userRes.status}).`,
+      };
+    }
+    const userData = (await userRes.json()) as { login?: string };
+    const login = userData.login?.trim();
+    if (!login) {
+      return { ok: false, patchesApplied: 0, filesUpdated: [], detail: "Could not resolve GitHub username for fork." };
+    }
+
+    const forkRes = await ghFetch(`/repos/${params.ownerRepo}/forks`, token, {
+      method: "POST",
+      body: JSON.stringify({ default_branch_only: true }),
+    });
+    if (!forkRes.ok && forkRes.status !== 202) {
+      return {
+        ok: false,
+        patchesApplied: 0,
+        filesUpdated: [],
+        detail: `Could not fork ${params.ownerRepo} (${forkRes.status}). A token with public_repo scope is required for third-party PRs.`,
+      };
+    }
+    const forkData = (await forkRes.json()) as { full_name?: string };
+    targetRepo = forkData.full_name ?? `${login}/${repoInfo.name ?? params.ownerRepo.split("/")[1]}`;
+    prHead = `${login}:${headBranch}`;
+  } else {
+    prHead = headBranch;
   }
 
-  const headBranch = `zerotrust/fix-${params.scan.id.slice(0, 8)}-${randomUUID().slice(0, 4)}`;
-  const createRefRes = await ghFetch(`/repos/${params.ownerRepo}/git/refs`, token, {
+  let baseSha: string | undefined;
+  for (let attempt = 0; attempt < (hasDirectPush ? 1 : 5); attempt++) {
+    const refRes = await ghFetch(`/repos/${targetRepo}/git/ref/heads/${encodeURIComponent(baseBranch)}`, token);
+    if (refRes.ok) {
+      const refData = (await refRes.json()) as { object?: { sha?: string } };
+      baseSha = refData.object?.sha;
+      if (baseSha) break;
+    }
+    if (!hasDirectPush) await new Promise((r) => setTimeout(r, 1500));
+  }
+  if (!baseSha) {
+    return { ok: false, patchesApplied: 0, filesUpdated: [], detail: `Base commit SHA unavailable on ${targetRepo}.` };
+  }
+
+  const createRefRes = await ghFetch(`/repos/${targetRepo}/git/refs`, token, {
     method: "POST",
     body: JSON.stringify({ ref: `refs/heads/${headBranch}`, sha: baseSha }),
   });
@@ -470,14 +507,14 @@ export async function autoRemediateAndOpenPr(params: {
       ok: false,
       patchesApplied: 0,
       filesUpdated: [],
-      detail: `Could not create branch ${headBranch} (${createRefRes.status}).`,
+      detail: `Could not create branch ${headBranch} on ${targetRepo} (${createRefRes.status}).`,
     };
   }
 
   const filesUpdated: string[] = [];
   let totalPatches = 0;
   for (const upd of pendingUpdates) {
-    const putRes = await ghFetch(`/repos/${params.ownerRepo}/contents/${encodeGitHubPath(upd.filePath)}`, token, {
+    const putRes = await ghFetch(`/repos/${targetRepo}/contents/${encodeGitHubPath(upd.filePath)}`, token, {
       method: "PUT",
       body: JSON.stringify({
         message: `fix(security): patch ${upd.count} issue(s) in ${upd.filePath}`,
@@ -521,7 +558,7 @@ export async function autoRemediateAndOpenPr(params: {
     body: JSON.stringify({
       title: `fix(security): remediate ${totalPatches} ZeroTrust Twin finding(s)`,
       body: bodyLines.join("\n").slice(0, 60_000),
-      head: headBranch,
+      head: prHead,
       base: baseBranch,
     }),
   });
