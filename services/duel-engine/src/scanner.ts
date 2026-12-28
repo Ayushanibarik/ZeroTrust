@@ -259,9 +259,11 @@ export async function scanRepositoryTarget(targetInput: string): Promise<Omit<Sc
   if (ghMatch) {
     targetName = `${ghMatch[1]}/${ghMatch[2]}`;
     tempDir = path.join(os.tmpdir(), `ztt-scan-${randomUUID().slice(0, 8)}`);
-    await execFileAsync("git", ["clone", "--depth", "1", "--single-branch", `https://github.com/${targetName}.git`, tempDir], {
-      timeout: 25_000,
-    });
+    await execFileAsync(
+      "git",
+      ["clone", "--depth", "1", "--single-branch", "--filter=blob:limit=1m", `https://github.com/${targetName}.git`, tempDir],
+      { timeout: 90_000 },
+    );
     scanDir = tempDir;
   } else {
     const resolved = path.resolve(trimmed);
