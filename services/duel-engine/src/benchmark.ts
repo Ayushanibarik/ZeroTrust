@@ -12,6 +12,23 @@ export interface ComplianceScore {
   note: string;
 }
 
+export interface NovaPayCheckResult {
+  id: string;
+  endpoint: string;
+  exploitedBefore: boolean;
+  blockedAfter: boolean;
+  regressionOk: boolean;
+}
+
+export interface PolyglotCheckResult {
+  cwe: string;
+  label: string;
+  file: string;
+  detected: boolean;
+  patchVerified: boolean;
+  controlFile?: boolean;
+}
+
 export interface BenchmarkReport {
   runAt: string;
   novaPay: {
@@ -23,6 +40,7 @@ export interface BenchmarkReport {
     regressionRatePct: number;
     durationMs: number;
   };
+  novaPayChecks: NovaPayCheckResult[];
   polyglot: {
     target: string;
     expectedCwes: string[];
@@ -37,10 +55,17 @@ export interface BenchmarkReport {
     patchSuccessRatePct: number;
     durationMs: number;
   };
+  polyglotChecks: PolyglotCheckResult[];
   compliance: ComplianceScore[];
 }
 
 const EXPECTED_POLYGLOT_CWES = ["CWE-327", "CWE-79", "CWE-95", "CWE-78"];
+const POLYGLOT_LABELS: Record<string, string> = {
+  "CWE-327": "Weak hash algorithm",
+  "CWE-79": "Unsafe HTML rendering",
+  "CWE-95": "Dynamic code evaluation",
+  "CWE-78": "Shell command execution",
+};
 
 export async function runFullBenchmark(): Promise<BenchmarkReport> {
   // 1. Live NovaPay twin verification benchmark (ephemeral port to avoid clobbering active state)
@@ -49,6 +74,7 @@ export async function runFullBenchmark(): Promise<BenchmarkReport> {
   let proven = 0;
   let blocked = 0;
   let regPassed = 0;
+  const novaPayChecks: NovaPayCheckResult[] = [];
   try {
     for (const v of VULN_CATALOG) {
       const before = await v.runRedPoc(twin);
@@ -58,6 +84,13 @@ export async function runFullBenchmark(): Promise<BenchmarkReport> {
       if (!after.exploited) blocked += 1;
       const reg = await v.runBlueRegression(twin);
       if (reg.ok) regPassed += 1;
+      novaPayChecks.push({
+        id: v.id,
+        endpoint: v.endpoint,
+        exploitedBefore: before.exploited,
+        blockedAfter: !after.exploited,
+        regressionOk: reg.ok,
+      });
     }
   } finally {
     await twin.close();
@@ -76,13 +109,35 @@ export async function runFullBenchmark(): Promise<BenchmarkReport> {
 
   let patchesAttempted = 0;
   let patchesVerified = 0;
+  const patchStatusByCwe = new Map<string, boolean>();
+  const fileByCwe = new Map<string, string>();
   for (const f of sastOnly) {
     if (!f.cwe || !EXPECTED_POLYGLOT_CWES.includes(f.cwe)) continue;
     patchesAttempted += 1;
+    fileByCwe.set(f.cwe, f.location);
     const patch = await previewAndVerifyPatch({ finding: f, repoDir: fixtureDir });
     if (patch.verifiedClean) patchesVerified += 1;
+    patchStatusByCwe.set(f.cwe, patch.verifiedClean);
   }
   const polyMs = Number((performance.now() - t1).toFixed(1));
+
+  const polyglotChecks: PolyglotCheckResult[] = [
+    ...EXPECTED_POLYGLOT_CWES.map((cwe) => ({
+      cwe,
+      label: POLYGLOT_LABELS[cwe] ?? cwe,
+      file: fileByCwe.get(cwe) ?? "—",
+      detected: detectedCwes.has(cwe),
+      patchVerified: patchStatusByCwe.get(cwe) ?? false,
+    })),
+    {
+      cwe: "CONTROL",
+      label: "Clean helper utilities (control)",
+      file: "safe_utils.ts",
+      detected: sastOnly.some((f) => f.location.includes("safe_utils.ts")),
+      patchVerified: true,
+      controlFile: true,
+    },
+  ];
 
   const precision = tp + fp > 0 ? (tp / (tp + fp)) * 100 : 100;
   const recall = (tp / EXPECTED_POLYGLOT_CWES.length) * 100;
@@ -122,6 +177,7 @@ export async function runFullBenchmark(): Promise<BenchmarkReport> {
       regressionRatePct: Number(((regPassed / VULN_CATALOG.length) * 100).toFixed(1)),
       durationMs: novaMs,
     },
+    novaPayChecks,
     polyglot: {
       target: "Express + FastAPI Polyglot Benchmark",
       expectedCwes: EXPECTED_POLYGLOT_CWES,
@@ -136,6 +192,7 @@ export async function runFullBenchmark(): Promise<BenchmarkReport> {
       patchSuccessRatePct: Number(patchPct.toFixed(1)),
       durationMs: polyMs,
     },
+    polyglotChecks,
     compliance,
   };
 }

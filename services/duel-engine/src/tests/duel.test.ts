@@ -227,10 +227,14 @@ test("polyglot benchmark achieves 100% recall, 0 FP, and produces valid PDF 1.4 
   const report = await runFullBenchmark();
   assert.equal(report.novaPay.blockedOnReplay, report.novaPay.totalChecks);
   assert.equal(report.novaPay.regressionsPassed, report.novaPay.totalChecks);
+  assert.equal(report.novaPayChecks.length, report.novaPay.totalChecks);
+  assert.ok(report.novaPayChecks.every((c) => c.exploitedBefore && c.blockedAfter && c.regressionOk));
   assert.equal(report.polyglot.tp, 4);
   assert.equal(report.polyglot.fp, 0);
   assert.equal(report.polyglot.recallPct, 100);
   assert.equal(report.polyglot.patchesVerifiedClean, report.polyglot.patchesAttempted);
+  assert.equal(report.polyglotChecks.length, 5);
+  assert.equal(report.polyglotChecks.find((c) => c.controlFile)?.detected, false);
 
   const execPdf = generateExecutivePdf(report).toString("utf8");
   assert.ok(execPdf.startsWith("%PDF-1.4"));
