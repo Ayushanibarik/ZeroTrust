@@ -4,7 +4,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS projects (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name        TEXT NOT NULL,
-  source_type TEXT NOT NULL CHECK (source_type IN ('twin','repo','openapi')),
+  source_type TEXT NOT NULL CHECK (source_type IN ('twin','repo','openapi','dynamic')),
   target_ref  TEXT NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (source_type, target_ref)
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS scans (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id      UUID REFERENCES projects(id) ON DELETE CASCADE,
-  source_type     TEXT NOT NULL CHECK (source_type IN ('twin','repo','openapi')),
+  source_type     TEXT NOT NULL CHECK (source_type IN ('twin','repo','openapi','dynamic')),
   target_name     TEXT NOT NULL,
   status          TEXT NOT NULL CHECK (status IN ('running','completed','failed')),
   max_cvss        DOUBLE PRECISION NOT NULL DEFAULT 0,

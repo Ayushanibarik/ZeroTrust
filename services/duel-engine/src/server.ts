@@ -6,6 +6,7 @@ import { startArenaTwin, type VulnId } from "./arena-target.js";
 import { buildAttackGraph, chainHash, VULN_CATALOG } from "./catalog.js";
 import { createScanStore } from "./db.js";
 import { exportScanToMarkdown, exportScanToSarif } from "./exporter.js";
+import { runDynamicTargetScan } from "./fuzzer.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "./scanner.js";
 
 const PORT = Number(process.env.PORT ?? 4100);
@@ -183,6 +184,31 @@ export async function buildDuelServer() {
       return reply.code(201).send({ scan: saved });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : "openapi_parse_failed" });
+    }
+  });
+
+  app.post("/api/scans/dynamic", async (req, reply) => {
+    const parsed = z
+      .object({
+        url: z.string().url().max(300),
+        bearerToken: z.string().max(1000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_target_url" });
+    try {
+      const scanData = await runDynamicTargetScan({
+        targetUrl: parsed.data.url,
+        bearerToken: parsed.data.bearerToken,
+      });
+      const saved = await scanStore.saveScan(scanData);
+      recordEvent(
+        "system",
+        "dynamic_scan",
+        `Probed live target ${saved.targetName}: ${saved.totalFindings} findings, ${scanData.killChains.length} attack chains.`,
+      );
+      return reply.code(201).send({ scan: saved });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "dynamic_scan_failed" });
     }
   });
 

@@ -17,7 +17,7 @@ export interface ScanFindingRecord {
 
 export interface ScanRecord {
   id: string;
-  sourceType: "twin" | "repo" | "openapi";
+  sourceType: "twin" | "repo" | "openapi" | "dynamic";
   targetName: string;
   status: "running" | "completed" | "failed";
   maxCvss: number;
@@ -27,6 +27,14 @@ export interface ScanRecord {
   routesDiscovered: string[];
   dependenciesChecked: number;
   findings: ScanFindingRecord[];
+  killChains?: Array<{
+    id: string;
+    title: string;
+    severity: "high" | "critical";
+    combinedCvss: number;
+    impact: string;
+    steps: Array<{ step: number; title: string; evidence: string }>;
+  }>;
   createdAt: string;
 }
 

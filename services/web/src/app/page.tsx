@@ -55,7 +55,7 @@ interface ScanFinding {
 
 interface ScanRecord {
   id: string;
-  sourceType: "twin" | "repo" | "openapi";
+  sourceType: "twin" | "repo" | "openapi" | "dynamic";
   targetName: string;
   maxCvss: number;
   totalFindings: number;
@@ -64,6 +64,14 @@ interface ScanRecord {
   routesDiscovered: string[];
   dependenciesChecked: number;
   findings: ScanFinding[];
+  killChains?: Array<{
+    id: string;
+    title: string;
+    severity: "high" | "critical";
+    combinedCvss: number;
+    impact: string;
+    steps: Array<{ step: number; title: string; evidence: string }>;
+  }>;
   createdAt: string;
 }
 
@@ -200,8 +208,9 @@ export default function HomePage() {
   const inspectorRef = useRef<HTMLElement | null>(null);
 
   // Multi-target scanner state
-  const [scanMode, setScanMode] = useState<"repo" | "openapi">("repo");
+  const [scanMode, setScanMode] = useState<"repo" | "openapi" | "dynamic">("repo");
   const [repoTarget, setRepoTarget] = useState("https://github.com/Ayushanibarik/ZeroTrust");
+  const [dynamicUrl, setDynamicUrl] = useState("http://127.0.0.1:4101/healthz");
   const [openApiSpec, setOpenApiSpec] = useState(SAMPLE_OPENAPI);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -268,8 +277,14 @@ export default function HomePage() {
     setScanning(true);
     setScanError(null);
     try {
-      const endpoint = scanMode === "repo" ? "/api/scans/repo" : "/api/scans/openapi";
-      const body = scanMode === "repo" ? { target: repoTarget } : { spec: openApiSpec };
+      const endpoint =
+        scanMode === "repo" ? "/api/scans/repo" : scanMode === "openapi" ? "/api/scans/openapi" : "/api/scans/dynamic";
+      const body =
+        scanMode === "repo"
+          ? { target: repoTarget }
+          : scanMode === "openapi"
+            ? { spec: openApiSpec }
+            : { url: dynamicUrl };
       const r = await fetch(`${API_BASE}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -500,7 +515,7 @@ export default function HomePage() {
                   </p>
                 </div>
                 <div className="flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
-                  {([["repo", "Repository"], ["openapi", "API spec"]] as const).map(([m, lbl]) => (
+                  {([["repo", "Repository"], ["openapi", "API spec"], ["dynamic", "Live URL"]] as const).map(([m, lbl]) => (
                     <button
                       key={m}
                       onClick={() => setScanMode(m)}
@@ -528,6 +543,18 @@ export default function HomePage() {
                     {scanning ? "Scanning…" : "Start scan"}
                   </button>
                 </div>
+              ) : scanMode === "dynamic" ? (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={dynamicUrl}
+                    onChange={(e) => setDynamicUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:4101/healthz or authorized staging URL"
+                    className="code h-[38px] min-h-[38px] flex-1 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-white/40"
+                  />
+                  <button disabled={scanning || !dynamicUrl.trim()} onClick={() => void runTargetScan()} className="btn-primary h-[38px] shrink-0">
+                    {scanning ? "Probing…" : "Probe live URL"}
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-3">
                   <textarea
@@ -548,6 +575,32 @@ export default function HomePage() {
                 <p className="mt-3 text-[12.5px] text-[var(--status-alert)]">{scanError}</p>
               )}
             </section>
+
+            {activeScan && activeScan.killChains && activeScan.killChains.length > 0 && (
+              <section className="card p-6">
+                <h3 className="mb-3 text-[13px] font-semibold text-[var(--text-secondary)]">
+                  Combined attack paths ({activeScan.killChains.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {activeScan.killChains.map((kc) => (
+                    <div key={kc.id} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">{kc.title}</span>
+                        <SeverityPill severity={kc.severity} />
+                      </div>
+                      <p className="mt-1 text-[12.5px] text-[var(--text-muted)]">{kc.impact}</p>
+                      <div className="mt-2.5 space-y-1 text-[12px] text-[var(--text-secondary)]">
+                        {kc.steps.map((st) => (
+                          <div key={st.step}>
+                            {st.step}. {st.title} <span className="code text-[11px] text-[var(--text-muted)]">({st.evidence})</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {activeScan && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

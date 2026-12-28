@@ -4,6 +4,7 @@ import path from "node:path";
 import { startArenaTwin } from "../arena-target.js";
 import { chainHash, VULN_CATALOG } from "../catalog.js";
 import { exportScanToMarkdown, exportScanToSarif } from "../exporter.js";
+import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../fuzzer.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
 
 test("all 6 vulnerabilities are genuinely exploitable unpatched, blocked when patched, and keep regressions green", async () => {
@@ -58,4 +59,52 @@ test("repo scanner, openapi scanner, and SARIF/Markdown exporters work end-to-en
 
   const md = exportScanToMarkdown(fullScan);
   assert.match(md, /Demo Billing API/);
+});
+
+test("dynamic fuzzer probes live target, blocks cloud metadata SSRF, and builds kill chains", async () => {
+  const twin = await startArenaTwin(4198);
+  try {
+    const res = await runDynamicTargetScan({ targetUrl: `${twin.url}/healthz` });
+    assert.equal(res.sourceType, "dynamic");
+    assert.ok(res.findings.some((f) => f.findingKey === "DYN-NO-RATELIMIT"));
+    assert.ok(forgeUnsignedJwt({ role: "admin" }).endsWith("."));
+
+    await assert.rejects(() => runDynamicTargetScan({ targetUrl: "http://169.254.169.254/latest/meta-data/" }), /metadata/i);
+
+    const chains = buildKillChains([
+      {
+        findingKey: "1",
+        category: "runtime",
+        title: "Unsigned JWT accepted",
+        severity: "critical",
+        cvss: 9.8,
+        location: "/api/admin/vault",
+        description: "desc",
+        remediation: "fix",
+      },
+      {
+        findingKey: "2",
+        category: "runtime",
+        title: "Permissive CORS origin reflection",
+        severity: "critical",
+        cvss: 8.8,
+        location: "/",
+        description: "desc",
+        remediation: "fix",
+      },
+      {
+        findingKey: "3",
+        category: "runtime",
+        title: "No rate limiting detected",
+        severity: "medium",
+        cvss: 5.3,
+        location: "/",
+        description: "desc",
+        remediation: "fix",
+      },
+    ]);
+    assert.ok(chains.length >= 2);
+  } finally {
+    await twin.close();
+  }
 });
