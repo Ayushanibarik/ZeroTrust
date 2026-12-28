@@ -217,6 +217,13 @@ export default function HomePage() {
   const [scans, setScans] = useState<ScanRecord[]>([]);
   const [activeScan, setActiveScan] = useState<ScanRecord | null>(null);
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | null>(null);
+  const [patchPreview, setPatchPreview] = useState<{
+    findingKey: string;
+    verifiedClean: boolean;
+    unifiedDiff: string;
+    verificationDetail: string;
+  } | null>(null);
+  const [patching, setPatching] = useState(false);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/state`).then((r) => r.json()).then((d: Snapshot) => setSnap(d)).catch(() => {});
@@ -295,10 +302,29 @@ export default function HomePage() {
       setActiveScan(data.scan);
       setScans((prev) => [data.scan!, ...prev]);
       setSelectedFindingKey(data.scan.findings[0]?.findingKey ?? null);
+      setPatchPreview(null);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Could not complete scan");
     } finally {
       setScanning(false);
+    }
+  };
+
+  const generatePatchPreview = async (findingKey: string) => {
+    if (!activeScan) return;
+    setPatching(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/scans/${activeScan.id}/patch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ findingKey }),
+      });
+      const data = (await r.json()) as {
+        patch?: { findingKey: string; verifiedClean: boolean; unifiedDiff: string; verificationDetail: string };
+      };
+      if (data.patch) setPatchPreview(data.patch);
+    } finally {
+      setPatching(false);
     }
   };
 
@@ -634,7 +660,10 @@ export default function HomePage() {
                       return (
                         <button
                           key={f.findingKey}
-                          onClick={() => setSelectedFindingKey(f.findingKey)}
+                          onClick={() => {
+                            setSelectedFindingKey(f.findingKey);
+                            setPatchPreview(null);
+                          }}
                           className="flex w-full items-start justify-between gap-3 rounded-xl border p-4 text-left transition-all"
                           style={{
                             borderColor: isSel ? "rgba(255,255,255,0.28)" : "var(--border-hairline)",
@@ -674,8 +703,31 @@ export default function HomePage() {
                         </div>
                       )}
                       <div className="p-6">
-                        <div className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">Recommended fix</div>
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[12.5px] font-semibold text-[var(--text-secondary)]">Recommended fix</span>
+                          <button
+                            disabled={patching}
+                            onClick={() => void generatePatchPreview(selectedScanFinding.findingKey)}
+                            className="btn-outline h-8 px-3 text-[12px]"
+                          >
+                            {patching ? "Generating…" : "Generate verified patch"}
+                          </button>
+                        </div>
                         <p className="text-[13.5px] leading-relaxed text-[var(--status-ok)]">{selectedScanFinding.remediation}</p>
+                        {patchPreview && patchPreview.findingKey === selectedScanFinding.findingKey && (
+                          <div className="mt-4 space-y-2">
+                            <div className="text-[12px] font-medium text-[var(--status-ok)]">
+                              {patchPreview.verificationDetail}
+                            </div>
+                            <pre className="code overflow-x-auto rounded-lg bg-[var(--bg-canvas)] p-3.5 text-[12px] leading-relaxed">
+                              {patchPreview.unifiedDiff.split("\n").map((line, i) => {
+                                const meta = line.startsWith("---") || line.startsWith("+++") || line.startsWith("@@");
+                                const color = meta ? "var(--text-muted)" : line.startsWith("+") ? "var(--status-ok)" : line.startsWith("-") ? "var(--status-alert)" : "var(--text-secondary)";
+                                return <div key={i} style={{ color }}>{line}</div>;
+                              })}
+                            </pre>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

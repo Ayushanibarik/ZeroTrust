@@ -7,6 +7,7 @@ import { buildAttackGraph, chainHash, VULN_CATALOG } from "./catalog.js";
 import { createScanStore } from "./db.js";
 import { exportScanToMarkdown, exportScanToSarif } from "./exporter.js";
 import { runDynamicTargetScan } from "./fuzzer.js";
+import { createGitHubPullRequest, previewAndVerifyPatch } from "./patcher.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "./scanner.js";
 
 const PORT = Number(process.env.PORT ?? 4100);
@@ -227,6 +228,36 @@ export async function buildDuelServer() {
     reply.header("Content-Type", "application/sarif+json; charset=utf-8");
     reply.header("Content-Disposition", `attachment; filename="zerotrust-results-${id.slice(0, 8)}.sarif"`);
     return exportScanToSarif(scan);
+  });
+
+  // M3: Real unified patch preview + isolated re-scan verification (and optional GitHub PR)
+  app.post("/api/scans/:id/patch", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = z.object({ findingKey: z.string().min(1), repoDir: z.string().optional() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_patch_request" });
+    const scan = await scanStore.getScan(id);
+    if (!scan) return reply.code(404).send({ error: "scan_not_found" });
+    const finding = scan.findings.find((f) => f.findingKey === parsed.data.findingKey);
+    if (!finding) return reply.code(404).send({ error: "finding_not_found" });
+    const patch = await previewAndVerifyPatch({ finding, repoDir: parsed.data.repoDir });
+    recordEvent("blue", "patch_preview", `Generated verified patch for ${finding.title} (${patch.verifiedClean ? "verified clean" : "review needed"}).`);
+    return { patch };
+  });
+
+  app.post("/api/scans/:id/pr", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = z.object({ ownerRepo: z.string().min(3), headBranch: z.string().min(1), baseBranch: z.string().optional() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_pr_payload" });
+    const scan = await scanStore.getScan(id);
+    if (!scan) return reply.code(404).send({ error: "scan_not_found" });
+    const pr = await createGitHubPullRequest({
+      ownerRepo: parsed.data.ownerRepo,
+      headBranch: parsed.data.headBranch,
+      baseBranch: parsed.data.baseBranch,
+      title: `fix(security): remediate ${scan.totalFindings} ZeroTrust Twin findings`,
+      body: exportScanToMarkdown(scan).slice(0, 6000),
+    });
+    return pr;
   });
 
   app.get("/ws/duel", { websocket: true }, (socket) => {

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { startArenaTwin } from "../arena-target.js";
 import { chainHash, VULN_CATALOG } from "../catalog.js";
 import { exportScanToMarkdown, exportScanToSarif } from "../exporter.js";
 import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../fuzzer.js";
+import { previewAndVerifyPatch } from "../patcher.js";
 import { scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
 
 test("all 6 vulnerabilities are genuinely exploitable unpatched, blocked when patched, and keep regressions green", async () => {
@@ -106,5 +109,25 @@ test("dynamic fuzzer probes live target, blocks cloud metadata SSRF, and builds 
     assert.ok(chains.length >= 2);
   } finally {
     await twin.close();
+  }
+});
+
+test("patcher generates real unified diff and verifies zero remaining findings on re-scan", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ztt-m3-test-"));
+  try {
+    await fs.writeFile(
+      path.join(tmp, "hash.ts"),
+      `import { createHash } from "node:crypto";\nexport const h = (x: string) => createHash("md5").update(x).digest("hex");\n`,
+      "utf8",
+    );
+    const scan = await scanRepositoryTarget(tmp);
+    const weak = scan.findings.find((f) => f.cwe === "CWE-327");
+    assert.ok(weak, "Expected weak hash finding");
+
+    const patch = await previewAndVerifyPatch({ finding: weak, repoDir: tmp });
+    assert.equal(patch.verifiedClean, true);
+    assert.match(patch.unifiedDiff, /sha256/);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
   }
 });
