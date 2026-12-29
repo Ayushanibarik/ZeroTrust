@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { ScanFindingRecord, ScanRecord } from "./db.js";
+import type { ScanFindingRecord, ScanRecord } from "../infrastructure/scan-repository.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -310,7 +310,7 @@ export async function scanRepositoryTarget(targetInput: string): Promise<Omit<Sc
 
       if (!CODE_EXTS.has(path.extname(full))) continue;
       // Skip test files and scanner itself to avoid false positives on rule definitions
-      if (rel.includes(".test.") || rel.includes("/tests/") || rel.endsWith("scanner.ts")) continue;
+      if (rel.includes(".test.") || rel.includes("/tests/") || rel.endsWith("repository-scanner.ts")) continue;
 
       const content = await fs.readFile(full, "utf8").catch(() => "");
       if (!content || content.length > 300_000) continue;

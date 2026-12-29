@@ -11,7 +11,7 @@ import {
   OriginExportMenu,
   SkeletonBlock,
   SlidingNav,
-} from "../components/motion";
+} from "../components/ui/tactile-motion";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4100";
 const WS_BASE = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:4100";

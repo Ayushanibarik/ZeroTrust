@@ -3,14 +3,14 @@ import { test } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { startArenaTwin } from "../arena-target.js";
-import { runFullBenchmark } from "../benchmark.js";
-import { chainHash, VULN_CATALOG } from "../catalog.js";
-import { exportScanToMarkdown, exportScanToSarif } from "../exporter.js";
-import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../fuzzer.js";
-import { applyFindingsToContent, previewAndVerifyPatch } from "../patcher.js";
-import { generateExecutivePdf, generateScanPdf } from "../pdf-report.js";
-import { pickFixedVersion, scanOpenApiTarget, scanRepositoryTarget } from "../scanner.js";
+import { startArenaTwin } from "../../src/twin/novapay-twin.server.js";
+import { runFullBenchmark } from "../../src/reporting/benchmark-runner.js";
+import { chainHash, VULN_CATALOG } from "../../src/twin/vulnerability-catalog.js";
+import { exportScanToMarkdown, exportScanToSarif } from "../../src/reporting/report-exporter.js";
+import { buildKillChains, forgeUnsignedJwt, runDynamicTargetScan } from "../../src/scanning/dynamic-fuzzer.js";
+import { applyFindingsToContent, previewAndVerifyPatch } from "../../src/remediation/patch-engine.js";
+import { generateExecutivePdf, generateScanPdf } from "../../src/reporting/pdf-generator.js";
+import { pickFixedVersion, scanOpenApiTarget, scanRepositoryTarget } from "../../src/scanning/repository-scanner.js";
 
 test("all 6 vulnerabilities are genuinely exploitable unpatched, blocked when patched, and keep regressions green", async () => {
   const twin = await startArenaTwin(4199);

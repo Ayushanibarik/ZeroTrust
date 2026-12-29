@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ScanFindingRecord, ScanRecord } from "./db.js";
-import { resolveFixedVersion, scanRepositoryTarget } from "./scanner.js";
+import type { ScanFindingRecord, ScanRecord } from "../infrastructure/scan-repository.js";
+import { resolveFixedVersion, scanRepositoryTarget } from "../scanning/repository-scanner.js";
 
 export interface PatchPreviewResult {
   findingKey: string;

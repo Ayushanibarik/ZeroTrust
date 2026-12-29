@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { BenchmarkReport } from "./benchmark.js";
-import type { ScanRecord } from "./db.js";
+import type { BenchmarkReport } from "./benchmark-runner.js";
+import type { ScanRecord } from "../infrastructure/scan-repository.js";
 
 /**
  * Zero-dependency standards-compliant PDF 1.4 generator.

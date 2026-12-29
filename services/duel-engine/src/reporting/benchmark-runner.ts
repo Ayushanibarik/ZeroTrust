@@ -1,9 +1,9 @@
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { startArenaTwin } from "./arena-target.js";
-import { VULN_CATALOG } from "./catalog.js";
-import { previewAndVerifyPatch } from "./patcher.js";
-import { scanRepositoryTarget } from "./scanner.js";
+import { startArenaTwin } from "../twin/novapay-twin.server.js";
+import { VULN_CATALOG } from "../twin/vulnerability-catalog.js";
+import { previewAndVerifyPatch } from "../remediation/patch-engine.js";
+import { scanRepositoryTarget } from "../scanning/repository-scanner.js";
 
 export interface ComplianceScore {
   standard: string;

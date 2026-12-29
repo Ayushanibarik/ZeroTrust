@@ -1,4 +1,4 @@
-import type { ScanRecord } from "./db.js";
+import type { ScanRecord } from "../infrastructure/scan-repository.js";
 
 function toSarifLevel(severity: string): "error" | "warning" | "note" {
   if (severity === "critical" || severity === "high") return "error";

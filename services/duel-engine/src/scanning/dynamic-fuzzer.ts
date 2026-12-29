@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { ScanFindingRecord, ScanRecord } from "./db.js";
+import type { ScanFindingRecord, ScanRecord } from "../infrastructure/scan-repository.js";
 
 export interface KillChainStep {
   step: number;
