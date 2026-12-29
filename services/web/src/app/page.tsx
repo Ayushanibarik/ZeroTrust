@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Download, FileText, Globe, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Download, FileText, Globe, ShieldCheck, X } from "lucide-react";
+import {
+  ExpandableSearch,
+  GlossCard,
+  HoldConfirmButton,
+  MagneticWrap,
+  MorphActionButton,
+  OriginExportMenu,
+  SkeletonBlock,
+  SlidingNav,
+} from "../components/motion";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4100";
 const WS_BASE = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:4100";
@@ -197,7 +207,11 @@ function StatusPill({ status }: { status: Finding["status"] }) {
         ? { label: "Exposed", fg: "var(--status-alert)", bg: "var(--status-alert-soft)" }
         : { label: "Untested", fg: "var(--text-muted)", bg: "var(--bg-subtle)" };
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium" style={{ color: cfg.fg, background: cfg.bg }}>
+    <span
+      key={status}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors duration-200 ${status === "blocked_verified" ? "status-splash pill-squash-pop" : ""}`}
+      style={{ color: cfg.fg, background: cfg.bg }}
+    >
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.fg }} />
       {cfg.label}
     </span>
@@ -518,34 +532,30 @@ export default function HomePage() {
             </span>
           </div>
 
-          <nav className="no-scrollbar order-3 flex w-full flex-nowrap justify-start overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 sm:order-2 sm:w-auto sm:justify-center" aria-label="Workspace views">
-            {([["overview", "Overview"], ["scan", "Scan target"], ["benchmarks", "Benchmarks"], ["flow", "Flow map"], ["history", "History"]] as const).map(([id, label]) => (
-              <button
-                key={id}
-                onClick={() => setTab(id)}
-                className="shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-all"
-                style={{
-                  background: tab === id ? "var(--bg-subtle)" : "transparent",
-                  color: tab === id ? "var(--text-primary)" : "var(--text-muted)",
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+          <SlidingNav
+            items={[["overview", "Overview"], ["scan", "Scan target"], ["benchmarks", "Benchmarks"], ["flow", "Flow map"], ["history", "History"]] as const}
+            active={tab}
+            onChange={setTab}
+          />
 
           <div className="order-2 flex items-center gap-2 sm:order-3">
-            <button disabled={snap?.duelRunning} onClick={() => void resetAll()} className="btn-outline">Reset</button>
-            <button disabled={snap?.duelRunning} onClick={() => void runChecks()} className="btn-primary">
-              {snap?.duelRunning ? "Checking…" : "Run security checks"}
-            </button>
+            <HoldConfirmButton disabled={snap?.duelRunning} onConfirm={() => void resetAll()} />
+            <MagneticWrap disabled={snap?.duelRunning}>
+              <MorphActionButton
+                loading={Boolean(snap?.duelRunning)}
+                disabled={!snap}
+                idleLabel="Run security checks"
+                loadingLabel="Running security checks"
+                onClick={() => void runChecks()}
+              />
+            </MagneticWrap>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-[1440px] px-5 py-6 md:px-8">
-        {/* Hero summary bar */}
-        <section className="card mb-6 grid grid-cols-1 gap-6 p-6 md:grid-cols-12 md:items-center">
+        {/* Hero summary bar (with subtle pointer-tracked tilt & sheen) */}
+        <GlossCard className="mb-6 grid grid-cols-1 gap-6 p-6 md:grid-cols-12 md:items-center" maxTilt={1.3}>
           <div className="md:col-span-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[12.5px] font-medium text-[var(--text-muted)]">Overall risk score</span>
@@ -598,11 +608,11 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-        </section>
+        </GlossCard>
 
         {/* OVERVIEW */}
         {tab === "overview" && (
-          <div className="space-y-6">
+          <div key="overview" className="panel-enter space-y-6">
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <section className="flex flex-col lg:col-span-5">
                 <div className="mb-3 flex items-center justify-between px-1">
@@ -615,6 +625,13 @@ export default function HomePage() {
                   </button>
                 </div>
                 <div className="flex-1 space-y-2.5">
+                  {!snap &&
+                    Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className="card p-4">
+                        <SkeletonBlock className="h-4 w-48" />
+                        <SkeletonBlock className="mt-2 h-3 w-full" />
+                      </div>
+                    ))}
                   {findings.map((f) => {
                     const isSel = f.id === selectedId;
                     return (
@@ -650,6 +667,16 @@ export default function HomePage() {
                     </button>
                   </div>
                 </div>
+                {!snap && (
+                  <div className="card flex-1 space-y-5 p-6">
+                    <div>
+                      <SkeletonBlock className="h-6 w-64" />
+                      <SkeletonBlock className="mt-2 h-4 w-80 max-w-full" />
+                    </div>
+                    <SkeletonBlock className="h-10 w-full" />
+                    <SkeletonBlock className="h-36 w-full" />
+                  </div>
+                )}
                 {selected && (
                   <div className="card flex flex-1 flex-col divide-y divide-[var(--border-hairline)] overflow-hidden">
                     <div className="p-6">
@@ -817,7 +844,7 @@ export default function HomePage() {
 
         {/* SCAN TARGET */}
         {tab === "scan" && (
-          <div className="space-y-6">
+          <div key="scan" className="panel-enter space-y-6">
             <section className="card p-6">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-4 lg:flex-nowrap">
                 <div className="min-w-0 max-w-2xl">
@@ -831,7 +858,7 @@ export default function HomePage() {
                     <button
                       key={m}
                       onClick={() => setScanMode(m)}
-                      className="rounded-lg px-3 py-1 text-[12px] font-medium"
+                      className={`pill-squash rounded-lg px-3 py-1 text-[12px] font-medium ${scanMode === m ? "pill-squash-pop" : ""}`}
                       style={{
                         background: scanMode === m ? "var(--bg-subtle)" : "transparent",
                         color: scanMode === m ? "var(--text-primary)" : "var(--text-muted)",
@@ -851,9 +878,14 @@ export default function HomePage() {
                     placeholder="https://github.com/owner/repo or local folder path"
                     className="code h-[38px] min-h-[38px] flex-1 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-white/40"
                   />
-                  <button disabled={scanning || !repoTarget.trim()} onClick={() => void runTargetScan()} className="btn-primary h-[38px] shrink-0">
-                    {scanning ? "Scanning…" : "Start scan"}
-                  </button>
+                  <MorphActionButton
+                    loading={scanning}
+                    disabled={!repoTarget.trim()}
+                    idleLabel="Start scan"
+                    loadingLabel="Scanning repository"
+                    onClick={() => void runTargetScan()}
+                    className="h-[38px] shrink-0"
+                  />
                 </div>
               ) : scanMode === "dynamic" ? (
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -863,9 +895,14 @@ export default function HomePage() {
                     placeholder="https://staging.example.com/healthz or authorized endpoint"
                     className="code h-[38px] min-h-[38px] flex-1 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-white/40"
                   />
-                  <button disabled={scanning || !dynamicUrl.trim()} onClick={() => void runTargetScan()} className="btn-primary h-[38px] shrink-0">
-                    {scanning ? "Probing…" : "Probe live URL"}
-                  </button>
+                  <MorphActionButton
+                    loading={scanning}
+                    disabled={!dynamicUrl.trim()}
+                    idleLabel="Probe live URL"
+                    loadingLabel="Probing live URL"
+                    onClick={() => void runTargetScan()}
+                    className="h-[38px] shrink-0"
+                  />
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -876,9 +913,13 @@ export default function HomePage() {
                     className="code w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] p-3 text-[12px] text-[var(--text-primary)] outline-none focus:border-white/40"
                   />
                   <div className="flex justify-end">
-                    <button disabled={scanning || !openApiSpec.trim()} onClick={() => void runTargetScan()} className="btn-primary">
-                      {scanning ? "Analyzing…" : "Analyze API spec"}
-                    </button>
+                    <MorphActionButton
+                      loading={scanning}
+                      disabled={!openApiSpec.trim()}
+                      idleLabel="Analyze API spec"
+                      loadingLabel="Analyzing API spec"
+                      onClick={() => void runTargetScan()}
+                    />
                   </div>
                 </div>
               )}
@@ -956,9 +997,18 @@ export default function HomePage() {
               </div>
             )}
 
+            {/* Skeleton handoff while scanning */}
+            {scanning && (
+              <div className="card grid grid-cols-1 gap-4 p-6 sm:grid-cols-3">
+                <SkeletonBlock className="h-12 w-full" />
+                <SkeletonBlock className="h-12 w-full" />
+                <SkeletonBlock className="h-12 w-full" />
+              </div>
+            )}
+
             {/* Active scan summary strip */}
             {activeScan && (
-              <section className="card grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-6 lg:items-center">
+              <section className="card grid grid-cols-2 gap-4 overflow-visible p-5 sm:grid-cols-3 lg:grid-cols-6 lg:items-center">
                 <div className="col-span-2 min-w-0 sm:col-span-1">
                   <div className="text-[11.5px] text-[var(--text-muted)]">Target</div>
                   <div className="mt-0.5 truncate text-[14px] font-semibold" title={activeScan.targetName}>{activeScan.targetName}</div>
@@ -981,16 +1031,8 @@ export default function HomePage() {
                   <div className="text-[11.5px] text-[var(--text-muted)]">Dependencies</div>
                   <div className="tabular mt-0.5 text-[18px] font-semibold">{activeScan.dependenciesChecked}</div>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 lg:justify-end">
-                  <a href={`${API_BASE}/api/scans/${activeScan.id}/export?format=pdf`} className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-primary)] hover:opacity-80">
-                    <Download className="h-3.5 w-3.5" /> PDF
-                  </a>
-                  <a href={`${API_BASE}/api/scans/${activeScan.id}/export?format=sarif`} className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                    <Download className="h-3.5 w-3.5" /> SARIF
-                  </a>
-                  <a href={`${API_BASE}/api/scans/${activeScan.id}/export?format=md`} className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                    <Download className="h-3.5 w-3.5" /> MD
-                  </a>
+                <div className="flex items-center lg:justify-end">
+                  <OriginExportMenu scanId={activeScan.id} apiBase={API_BASE} />
                 </div>
               </section>
             )}
@@ -1189,7 +1231,7 @@ export default function HomePage() {
 
         {/* BENCHMARKS */}
         {tab === "benchmarks" && (
-          <div className="space-y-6">
+          <div key="benchmarks" className="panel-enter space-y-6">
             <section className="card flex flex-wrap items-center justify-between gap-4 p-6">
               <div>
                 <h2 className="text-[16px] font-semibold">Evaluation scorecard</h2>
@@ -1202,11 +1244,26 @@ export default function HomePage() {
                 <a href={`${API_BASE}/api/report/executive.pdf`} className="btn-outline inline-flex items-center gap-1.5">
                   <Download className="h-3.5 w-3.5" /> Executive PDF
                 </a>
-                <button disabled={benchRunning} onClick={() => void runBenchmark()} className="btn-primary">
-                  {benchRunning ? "Running…" : "Re-run benchmark"}
-                </button>
+                <MorphActionButton
+                  loading={benchRunning}
+                  idleLabel="Re-run benchmark"
+                  loadingLabel="Running benchmark"
+                  onClick={() => void runBenchmark()}
+                />
               </div>
             </section>
+
+            {!benchmark && (
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="card p-5">
+                    <SkeletonBlock className="h-3 w-28" />
+                    <SkeletonBlock className="mt-3 h-7 w-20" />
+                    <SkeletonBlock className="mt-3 h-3 w-24" />
+                  </div>
+                ))}
+              </div>
+            )}
 
             {benchmark && (
               <>
@@ -1368,8 +1425,8 @@ export default function HomePage() {
 
         {/* FLOW MAP */}
         {tab === "flow" && snap && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <section className="card flex flex-col p-6 lg:col-span-8">
+          <div key="flow" className="panel-enter grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <GlossCard className="flex flex-col p-6 lg:col-span-8" maxTilt={1.1}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-[16px] font-semibold">Application request flow</h2>
@@ -1380,7 +1437,7 @@ export default function HomePage() {
                     <button
                       key={id}
                       onClick={() => setFlowFilter(id)}
-                      className="rounded-lg px-3 py-1 text-[12px] font-medium"
+                      className={`pill-squash rounded-lg px-3 py-1 text-[12px] font-medium ${flowFilter === id ? "pill-squash-pop" : ""}`}
                       style={{
                         background: flowFilter === id ? "var(--bg-subtle)" : "transparent",
                         color: flowFilter === id ? "var(--text-primary)" : "var(--text-muted)",
@@ -1408,7 +1465,7 @@ export default function HomePage() {
                 <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "var(--status-alert)" }} /> Exposed</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "var(--status-ok)" }} /> Fixed</span>
               </div>
-            </section>
+            </GlossCard>
 
             <section className="card flex flex-col divide-y divide-[var(--border-hairline)] overflow-hidden lg:col-span-4">
               <div className="p-6">
@@ -1478,7 +1535,7 @@ export default function HomePage() {
 
         {/* HISTORY */}
         {tab === "history" && (
-          <div className="space-y-6">
+          <div key="history" className="panel-enter space-y-6">
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <div className="card p-5">
                 <div className="text-[12px] text-[var(--text-muted)]">Total events</div>
@@ -1508,22 +1565,13 @@ export default function HomePage() {
                     <p className="text-[12.5px] text-[var(--text-muted)]">{filtered.length} matching events</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                      <input
-                        value={historyQuery}
-                        onChange={(e) => setHistoryQuery(e.target.value)}
-                        placeholder="Filter events"
-                        aria-label="Filter events"
-                        className="h-8 w-44 rounded-lg border border-[var(--border-control)] bg-[var(--bg-canvas)] pl-8 pr-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-white/40"
-                      />
-                    </div>
+                    <ExpandableSearch value={historyQuery} onChange={setHistoryQuery} placeholder="Filter events" />
                     <div className="flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
                       {([["all", "All"], ["issues", "Issues"], ["fixes", "Fixes"], ["system", "System"]] as const).map(([id, label]) => (
                         <button
                           key={id}
                           onClick={() => setFilter(id)}
-                          className="rounded-lg px-2.5 py-1 text-[12px] font-medium"
+                          className={`pill-squash rounded-lg px-2.5 py-1 text-[12px] font-medium ${filter === id ? "pill-squash-pop" : ""}`}
                           style={{
                             background: filter === id ? "var(--bg-subtle)" : "transparent",
                             color: filter === id ? "var(--text-primary)" : "var(--text-muted)",
