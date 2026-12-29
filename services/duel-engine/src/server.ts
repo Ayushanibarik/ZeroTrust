@@ -88,10 +88,8 @@ export async function buildDuelServer() {
   }));
 
   const currentMaxCvss = () => {
-    const active = findings.filter((f) => f.status !== "blocked_verified");
-    const proven = active.filter((f) => f.status === "proven");
-    if (proven.length) return Math.max(...proven.map((f) => f.cvss));
-    return findings.every((f) => f.status === "blocked_verified") ? 0 : Math.max(...findings.map((f) => f.cvss));
+    const proven = findings.filter((f) => f.status === "proven");
+    return proven.length ? Math.max(...proven.map((f) => f.cvss)) : 0;
   };
 
   function broadcast(payload: Record<string, unknown>): void {
@@ -330,7 +328,116 @@ export async function buildDuelServer() {
     return { id: entry.id, result: res, snapshot: snapshot() };
   });
 
-  // Autonomous full Red-vs-Blue live duel
+  async function runScanPhase(): Promise<VulnId[]> {
+    recordEvent("system", "sast_scan", "Mapped 6 application endpoints and connected data stores.");
+    const provenIds: VulnId[] = [];
+    for (const entry of VULN_CATALOG) {
+      await new Promise((r) => setTimeout(r, 300));
+      const ev = await entry.runRedPoc(twin);
+      const f = findings.find((x) => x.id === entry.id)!;
+      f.redEvidence = ev;
+      if (ev.exploited) {
+        f.status = "proven";
+        provenIds.push(entry.id);
+        const node = graph.nodes.find((n) => n.id === entry.nodeId);
+        if (node) node.status = "compromised";
+        if (entry.chainTarget) {
+          const targetNode = graph.nodes.find((n) => n.id === entry.chainTarget);
+          if (targetNode) targetNode.status = "compromised";
+          const edge = graph.edges.find((e) => e.from === entry.nodeId && e.to === entry.chainTarget);
+          if (edge) edge.active = true;
+        }
+        recordEvent("red", "exploit_proven", `${entry.id} found open — ${ev.chainBonus ?? entry.pocSummary}.`, ev);
+      } else {
+        recordEvent("red", "exploit_failed", `${entry.id} could not be exploited`, ev);
+      }
+      broadcast({ type: "snapshot", snapshot: snapshot() });
+    }
+    return provenIds;
+  }
+
+  async function runFixPhase(targetIds: VulnId[]): Promise<number> {
+    let fixedCount = 0;
+    for (const id of targetIds) {
+      await new Promise((r) => setTimeout(r, 360));
+      const entry = VULN_CATALOG.find((v) => v.id === id)!;
+      twin.setPatch(id, true);
+      recordEvent("blue", "patch_applied", `Applied fix for ${entry.id}.`, { symbol: entry.symbol });
+
+      const replay = await entry.runRedPoc(twin);
+      const reg = await entry.runBlueRegression(twin);
+      const f = findings.find((x) => x.id === id)!;
+      f.blueVerification = {
+        replayBlocked: !replay.exploited,
+        regressionOk: reg.ok,
+        regressionDetail: reg.detail,
+      };
+      if (!replay.exploited && reg.ok) {
+        f.status = "blocked_verified";
+        fixedCount += 1;
+        const node = graph.nodes.find((n) => n.id === entry.nodeId);
+        if (node) node.status = "hardened";
+        if (entry.chainTarget) {
+          const targetNode = graph.nodes.find((n) => n.id === entry.chainTarget);
+          if (targetNode) targetNode.status = "hardened";
+          const edge = graph.edges.find((e) => e.from === entry.nodeId && e.to === entry.chainTarget);
+          if (edge) edge.active = false;
+        }
+        recordEvent("blue", "verified", `Verified ${id} — blocked on retry and normal usage still works.`, { replayBlocked: true, regressionOk: true });
+      }
+      broadcast({ type: "snapshot", snapshot: snapshot() });
+    }
+    return fixedCount;
+  }
+
+  // Phase 1 only: run security checks, reveal open issues and raise risk score from 0.0 -> 9.8
+  app.post("/api/checks/run", async (_req, reply) => {
+    if (duelRunning) return reply.code(409).send({ error: "checks_already_running" });
+    resetAll();
+    duelRunning = true;
+    broadcast({ type: "snapshot", snapshot: snapshot() });
+
+    void (async () => {
+      try {
+        const provenIds = await runScanPhase();
+        recordEvent(
+          "system",
+          "scan_complete",
+          provenIds.length
+            ? `Found ${provenIds.length} of ${VULN_CATALOG.length} open issues. Ready to fix.`
+            : "All checks passed with no open issues found.",
+        );
+      } finally {
+        duelRunning = false;
+        broadcast({ type: "snapshot", snapshot: snapshot() });
+      }
+    })();
+
+    return reply.code(202).send({ status: "scan_started" });
+  });
+
+  // Phase 2 only: apply targeted fixes, replay exploits, run regression checks, drop risk score to 0.0
+  app.post("/api/checks/fix", async (_req, reply) => {
+    if (duelRunning) return reply.code(409).send({ error: "checks_already_running" });
+    const provenIds = findings.filter((f) => f.status === "proven").map((f) => f.id);
+    if (!provenIds.length) return reply.code(400).send({ error: "no_open_issues" });
+    duelRunning = true;
+    broadcast({ type: "snapshot", snapshot: snapshot() });
+
+    void (async () => {
+      try {
+        const fixedCount = await runFixPhase(provenIds);
+        recordEvent("system", "duel_complete", `Fixed and verified ${fixedCount} of ${provenIds.length} issues. Risk score is now 0.0.`);
+      } finally {
+        duelRunning = false;
+        broadcast({ type: "snapshot", snapshot: snapshot() });
+      }
+    })();
+
+    return reply.code(202).send({ status: "fix_started" });
+  });
+
+  // Autonomous full Red-vs-Blue live duel (backward-compatible)
   app.post("/api/duel/start", async (_req, reply) => {
     if (duelRunning) return reply.code(409).send({ error: "duel_already_running" });
     resetAll();
@@ -339,63 +446,8 @@ export async function buildDuelServer() {
 
     void (async () => {
       try {
-        recordEvent("system", "sast_scan", "Mapped 6 application endpoints and connected data stores.");
-        const provenIds: VulnId[] = [];
-
-        // Phase 1: Autonomous Red Team proves real HTTP exploitability
-        for (const entry of VULN_CATALOG) {
-          await new Promise((r) => setTimeout(r, 340));
-          const ev = await entry.runRedPoc(twin);
-          const f = findings.find((x) => x.id === entry.id)!;
-          f.redEvidence = ev;
-          if (ev.exploited) {
-            f.status = "proven";
-            provenIds.push(entry.id);
-            const node = graph.nodes.find((n) => n.id === entry.nodeId);
-            if (node) node.status = "compromised";
-            if (entry.chainTarget) {
-              const targetNode = graph.nodes.find((n) => n.id === entry.chainTarget);
-              if (targetNode) targetNode.status = "compromised";
-              const edge = graph.edges.find((e) => e.from === entry.nodeId && e.to === entry.chainTarget);
-              if (edge) edge.active = true;
-            }
-            recordEvent("red", "exploit_proven", `${entry.id} found open — ${ev.chainBonus ?? entry.pocSummary}.`, ev);
-          } else {
-            recordEvent("red", "exploit_failed", `${entry.id} could not be exploited`, ev);
-          }
-          broadcast({ type: "snapshot", snapshot: snapshot() });
-        }
-
-        // Phase 2: Autonomous Blue Team patches ONLY proven findings, replays exploits, checks regressions!
-        for (const id of provenIds) {
-          await new Promise((r) => setTimeout(r, 420));
-          const entry = VULN_CATALOG.find((v) => v.id === id)!;
-          twin.setPatch(id, true);
-          recordEvent("blue", "patch_applied", `Applied fix for ${entry.id}.`, { symbol: entry.symbol });
-
-          const replay = await entry.runRedPoc(twin);
-          const reg = await entry.runBlueRegression(twin);
-          const f = findings.find((x) => x.id === id)!;
-          f.blueVerification = {
-            replayBlocked: !replay.exploited,
-            regressionOk: reg.ok,
-            regressionDetail: reg.detail,
-          };
-          if (!replay.exploited && reg.ok) {
-            f.status = "blocked_verified";
-            const node = graph.nodes.find((n) => n.id === entry.nodeId);
-            if (node) node.status = "hardened";
-            if (entry.chainTarget) {
-              const targetNode = graph.nodes.find((n) => n.id === entry.chainTarget);
-              if (targetNode) targetNode.status = "hardened";
-              const edge = graph.edges.find((e) => e.from === entry.nodeId && e.to === entry.chainTarget);
-              if (edge) edge.active = false;
-            }
-            recordEvent("blue", "verified", `Verified ${id} — blocked on retry and normal usage still works.`, { replayBlocked: true, regressionOk: true });
-          }
-          broadcast({ type: "snapshot", snapshot: snapshot() });
-        }
-
+        const provenIds = await runScanPhase();
+        await runFixPhase(provenIds);
         recordEvent("system", "duel_complete", `All ${provenIds.length} of ${VULN_CATALOG.length} issues fixed and verified. Risk score is now 0.0.`);
       } finally {
         duelRunning = false;

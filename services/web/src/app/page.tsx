@@ -403,7 +403,12 @@ export default function HomePage() {
 
   const runChecks = async () => {
     setResult(null);
-    await fetch(`${API_BASE}/api/duel/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    await fetch(`${API_BASE}/api/checks/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  };
+
+  const fixIssues = async () => {
+    setResult(null);
+    await fetch(`${API_BASE}/api/checks/fix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   };
 
   const resetAll = async () => {
@@ -494,7 +499,11 @@ export default function HomePage() {
   const hardenedCount = snap?.stats.hardened ?? 0;
   const untestedCount = Math.max(0, totalChecks - provenCount - hardenedCount);
   const pct = totalChecks > 0 ? Math.round((hardenedCount / totalChecks) * 100) : 0;
+  const hasProven = provenCount > 0;
   const allFixed = totalChecks > 0 && hardenedCount === totalChecks;
+  const isUntested = provenCount === 0 && hardenedCount === 0;
+  const primaryActionLabel = hasProven ? "Fix this" : "Run security checks";
+  const primaryAction = () => void (hasProven ? fixIssues() : runChecks());
 
   const ledger = snap?.ledger ?? [];
   const issueEvents = ledger.filter((e) => e.team === "red").length;
@@ -521,14 +530,37 @@ export default function HomePage() {
           <div className="flex items-center gap-3">
             <span className="text-[15px] font-semibold tracking-[-0.02em]">ZeroTrust Twin</span>
             <span
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition-colors duration-200"
               style={{
-                background: snap?.duelRunning ? "var(--status-warn-soft)" : allFixed ? "var(--status-ok-soft)" : "var(--status-alert-soft)",
-                color: snap?.duelRunning ? "var(--status-warn)" : allFixed ? "var(--status-ok)" : "var(--status-alert)",
+                background: snap?.duelRunning
+                  ? "var(--status-warn-soft)"
+                  : hasProven
+                    ? "var(--status-alert-soft)"
+                    : allFixed
+                      ? "var(--status-ok-soft)"
+                      : "var(--bg-subtle)",
+                color: snap?.duelRunning
+                  ? "var(--status-warn)"
+                  : hasProven
+                    ? "var(--status-alert)"
+                    : allFixed
+                      ? "var(--status-ok)"
+                      : "var(--text-muted)",
               }}
             >
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: snap?.duelRunning ? "var(--status-warn)" : allFixed ? "var(--status-ok)" : "var(--status-alert)" }} />
-              {snap?.duelRunning ? "Checking" : allFixed ? "Protected" : "Needs attention"}
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{
+                  background: snap?.duelRunning
+                    ? "var(--status-warn)"
+                    : hasProven
+                      ? "var(--status-alert)"
+                      : allFixed
+                        ? "var(--status-ok)"
+                        : "var(--text-muted)",
+                }}
+              />
+              {snap?.duelRunning ? (hasProven ? "Fixing" : "Scanning") : hasProven ? "Needs attention" : allFixed ? "Protected" : "Ready to scan"}
             </span>
           </div>
 
@@ -544,9 +576,9 @@ export default function HomePage() {
               <MorphActionButton
                 loading={Boolean(snap?.duelRunning)}
                 disabled={!snap}
-                idleLabel="Run security checks"
-                loadingLabel="Running security checks"
-                onClick={() => void runChecks()}
+                idleLabel={primaryActionLabel}
+                loadingLabel={hasProven ? "Applying fixes" : "Running security checks"}
+                onClick={primaryAction}
               />
             </MagneticWrap>
           </div>
@@ -566,13 +598,25 @@ export default function HomePage() {
             </div>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
               <span
-                className="tabular text-[40px] font-semibold leading-none tracking-[-0.03em]"
-                style={{ color: allFixed ? "var(--status-ok)" : (snap?.maxCvss ?? 0) >= 8 ? "var(--status-alert)" : "var(--text-primary)" }}
+                className="tabular text-[40px] font-semibold leading-none tracking-[-0.03em] transition-colors duration-200"
+                style={{
+                  color: allFixed
+                    ? "var(--status-ok)"
+                    : hasProven && (snap?.maxCvss ?? 0) >= 8
+                      ? "var(--status-alert)"
+                      : hasProven && (snap?.maxCvss ?? 0) > 0
+                        ? "var(--status-warn)"
+                        : "var(--text-primary)",
+                }}
               >
-                {snap ? snap.maxCvss.toFixed(1) : "—"}
+                {snap ? snap.maxCvss.toFixed(1) : "0.0"}
               </span>
               <span className="text-[14px] text-[var(--text-muted)]">
-                {hardenedCount} of {totalChecks} checks verified
+                {isUntested
+                  ? "No checks run yet"
+                  : hasProven
+                    ? `${provenCount} open issue${provenCount === 1 ? "" : "s"} detected`
+                    : `${hardenedCount} of ${totalChecks} checks verified`}
               </span>
             </div>
             <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
